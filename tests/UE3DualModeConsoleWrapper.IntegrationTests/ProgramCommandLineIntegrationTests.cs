@@ -1,3 +1,18 @@
+// Copyright (C) 2026 Tuomo Kriikkula
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 using System.Runtime.Versioning;
 using Xunit;
 
@@ -132,6 +147,51 @@ public sealed class ProgramCommandLineIntegrationTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(targetArguments, metadata.Arguments);
+    }
+
+    [Theory(Timeout = 30_000)]
+    [InlineData(true, null)]
+    [InlineData(false, "1")]
+    public async Task DisablesColorFromOptionOrEnvironment(
+        bool optionRequested,
+        string? noColorEnvironment)
+    {
+        _ = TestContext.Current.CancellationToken;
+        var metadataPath =
+            IntegrationTestHarness.CreateMetadataPath("cli-no-color");
+        string[] colorArguments =
+            optionRequested ? ["--no-color"] : [];
+        string[] wrapperArguments =
+        [
+            "--executable",
+            IntegrationTestHarness.GetTestExecutable("FakeUDK.exe"),
+            .. colorArguments,
+            "--",
+            "--fake-delay-ms",
+            "200",
+            "make"
+        ];
+        var result = await IntegrationTestHarness.RunWrapperAsync(
+            wrapperArguments,
+            new Dictionary<string, string?>
+            {
+                [IntegrationTestHarness.FakeUDKMetadataPathEnvironmentVariable] =
+                    metadataPath,
+                [ConsoleColorPolicy.NoColorEnvironmentVariable] =
+                    noColorEnvironment
+            });
+
+        var metadata =
+            await IntegrationTestHarness.ReadCompletedMetadataAsync(
+                metadataPath);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(["--fake-delay-ms", "200", "make"], metadata.Arguments);
+        Assert.Contains(
+            "Log: Executing Class UnrealEd.MakeCommandlet",
+            result.Output,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("`~[~`", result.Output, StringComparison.Ordinal);
     }
 
     private static async Task AssertParseFailureAsync(

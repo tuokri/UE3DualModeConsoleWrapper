@@ -1,3 +1,18 @@
+// Copyright (C) 2026 Tuomo Kriikkula
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 using System.Diagnostics;
 using System.Text.Json;
 using Xunit;
@@ -80,12 +95,12 @@ internal static class IntegrationTestHarness
     internal static Process StartTargetWrapper(
         params string[] targetArguments) =>
         StartWrapper(
-            [
-                "--executable",
-                GetTestExecutable("FakeUDK.exe"),
-                "--",
-                .. targetArguments
-            ]);
+        [
+            "--executable",
+            GetTestExecutable("FakeUDK.exe"),
+            "--",
+            .. targetArguments
+        ]);
 
     internal static Task<TestProcessResult> RunWrapperAsync(
         IReadOnlyList<string> arguments,
@@ -98,12 +113,12 @@ internal static class IntegrationTestHarness
     internal static Task<TestProcessResult> RunTargetWrapperAsync(
         params string[] targetArguments) =>
         RunWrapperAsync(
-            [
-                "--executable",
-                GetTestExecutable("FakeUDK.exe"),
-                "--",
-                .. targetArguments
-            ]);
+        [
+            "--executable",
+            GetTestExecutable("FakeUDK.exe"),
+            "--",
+            .. targetArguments
+        ]);
 
     internal static Task<TestProcessResult> RunFakeUDKAsync(
         params string[] arguments) =>

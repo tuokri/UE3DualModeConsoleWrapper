@@ -91,8 +91,11 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
                                Path.GetDirectoryName(Path.GetFullPath(executablePath)) ??
                                Environment.CurrentDirectory;
 
-        var noColor = parseResult.GetValue(noColorOption)
-                      || Environment.GetEnvironmentVariable("NO_COLOR") is not null;
+        var noColor = UE3DualModeConsoleWrapper.ConsoleColorPolicy.ShouldDisable(
+            parseResult.GetValue(noColorOption),
+            Environment.GetEnvironmentVariable(
+                UE3DualModeConsoleWrapper.ConsoleColorPolicy
+                    .NoColorEnvironmentVariable));
 
         return await UE3DualModeConsoleWrapper.DualModeLauncher
             .RunAsync(
