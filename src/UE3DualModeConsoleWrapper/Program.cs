@@ -111,7 +111,8 @@ rootCommand.SetAction(async (parseResult, cancellationToken) =>
         return UE3DualModeConsoleWrapper.ExitCode.Cancelled;
     }
     catch (Exception exception) when (
-        exception is ArgumentException
+        exception is AggregateException
+            or ArgumentException
             or IOException
             or InvalidOperationException
             or PlatformNotSupportedException

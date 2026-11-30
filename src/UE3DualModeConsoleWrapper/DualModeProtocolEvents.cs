@@ -17,7 +17,7 @@ using System.Globalization;
 
 namespace UE3DualModeConsoleWrapper;
 
-internal sealed class DualModeProtocolEvents : IDisposable
+internal sealed class DualModeProtocolEvents : IDualModeProtocolEvents
 {
     internal const string ShutdownEventName = "ComWrapperShutdown";
 
@@ -65,6 +65,8 @@ internal sealed class DualModeProtocolEvents : IDisposable
             throw;
         }
     }
+
+    public void SignalShutdown() => Shutdown.Set();
 
     public void Dispose()
     {

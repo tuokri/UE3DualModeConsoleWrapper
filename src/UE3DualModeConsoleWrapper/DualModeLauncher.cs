@@ -14,97 +14,100 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Globalization;
-using System.IO.Pipes;
-using System.Runtime.InteropServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
-using Microsoft.Win32.SafeHandles;
 
 namespace UE3DualModeConsoleWrapper;
 
 [SupportedOSPlatform("windows")]
 internal static class DualModeLauncher
 {
-    private const uint CreateSuspended = 0x00000004;
-
-    public static async Task<int> RunAsync(
+    public static Task<int> RunAsync(
         string applicationPath,
         string workingDirectory,
         string[] arguments,
         bool noColor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        RunAsync(
+            applicationPath,
+            workingDirectory,
+            arguments,
+            noColor,
+            WindowsDualModeLauncherRuntime.Instance,
+            outputSink: null,
+            registerWithConsole: true,
+            cancellationToken);
+
+    internal static async Task<int> RunAsync(
+        string applicationPath,
+        string workingDirectory,
+        string[] arguments,
+        bool noColor,
+        IDualModeLauncherRuntime runtime,
+        IDualModeOutput? outputSink = null,
+        bool registerWithConsole = false,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(runtime);
 
-        using var job = CreateJobObject();
-        var started = StartSuspended(applicationPath, workingDirectory, arguments);
-        using var nativeProcess = started.Process;
-        using var nativeThread = started.Thread;
+        using var job = runtime.CreateJobObject();
+        job.Configure();
+        using var target = runtime.StartSuspended(
+            applicationPath,
+            workingDirectory,
+            arguments);
 
-        Process? process = null;
-        Task? processExit = null;
         Task? pipeConnection = null;
         CancellationTokenSource? connectionCancellation = null;
+        var targetAssigned = false;
         var resumed = false;
         var forceTerminationStarted = 0;
+        var forceTerminationCompletion =
+            new TaskCompletionSource<Exception?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = ExitCode.RuntimeError;
+        Exception? failure = null;
 
         try
         {
-            if (!NativeMethods.AssignProcessToJobObject(job, nativeProcess))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to assign the suspended target process to the Job Object.");
-            }
-
-            process = Process.GetProcessById(checked((int)started.ProcessId));
-            await using var pipe = new NamedPipeServerStream(
-                started.ProcessId.ToString(CultureInfo.InvariantCulture) + "cout",
-                PipeDirection.In,
-                maxNumberOfServerInstances: 1,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
-                inBufferSize: 1024,
-                outBufferSize: 1024);
+            job.Assign(target);
+            targetAssigned = true;
+            target.Observe();
+            await using var pipe =
+                runtime.CreateOutputPipe(target.ProcessId);
             using var protocolEvents =
-                DualModeProtocolEvents.Create(started.ProcessId);
+                runtime.CreateProtocolEvents(target.ProcessId);
             connectionCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var interruptController = new ConsoleInterruptController(
                 () =>
                 {
-                    protocolEvents.Shutdown.Set();
-                    QueueMainWindowClose(process);
+                    protocolEvents.SignalShutdown();
+                    target.QueueMainWindowClose();
                 },
                 () =>
                     ForceTerminateJob(
                         job,
                         connectionCancellation,
-                        ref forceTerminationStarted),
-                registerWithConsole: true);
+                        ref forceTerminationStarted,
+                        forceTerminationCompletion),
+                registerWithConsole: registerWithConsole);
             await using var cancellationRegistration = cancellationToken.Register(() =>
                 ForceTerminateJob(
                     job,
                     connectionCancellation,
-                    ref forceTerminationStarted));
+                    ref forceTerminationStarted,
+                    forceTerminationCompletion));
 
-            pipeConnection = pipe.WaitForConnectionAsync(connectionCancellation.Token);
-            processExit = process.WaitForExitAsync(cancellationToken);
+            pipeConnection =
+                pipe.WaitForConnectionAsync(connectionCancellation.Token);
+            var processExit = target.WaitForExitAsync(cancellationToken);
 
-            var previousSuspendCount = NativeMethods.ResumeThread(nativeThread.DangerousGetHandle());
-            if (previousSuspendCount == uint.MaxValue)
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to resume the target process.");
-            }
-
+            target.Resume();
             resumed = true;
-            // ReSharper disable once DisposeOnUsingVariable
-            nativeThread.Dispose();
 
             var firstCompleted = await Task.WhenAny(pipeConnection, processExit);
             if (firstCompleted == processExit && !pipe.IsConnected && !pipeConnection.IsCompleted)
@@ -118,185 +121,242 @@ internal static class DualModeLauncher
                 {
                 }
 
-                await processExit;
-                if (process.ExitCode == ExitCode.Success)
+                var exitCode = await processExit;
+                if (exitCode == ExitCode.Success)
                 {
                     throw new InvalidOperationException(
                         "The target exited without connecting to its dual-mode output pipe.");
                 }
 
-                return interruptController.ShutdownRequested
+                result = interruptController.ShutdownRequested
                     ? ExitCode.Cancelled
-                    : process.ExitCode;
+                    : exitCode;
             }
-
-            await pipeConnection;
-            var output = ForwardOutputAsync(pipe, noColor, cancellationToken);
-            await Task.WhenAll(output, processExit);
-            return interruptController.ShutdownRequested
-                ? ExitCode.Cancelled
-                : process.ExitCode;
+            else
+            {
+                await pipeConnection;
+                var output = ForwardOutputAsync(
+                    pipe.Stream,
+                    noColor,
+                    outputSink,
+                    connectionCancellation.Token);
+                var targetExitCode = await WaitForOutputAndExitAsync(
+                    output,
+                    processExit,
+                    forceTerminationCompletion.Task,
+                    () =>
+                        Volatile.Read(ref forceTerminationStarted) != 0);
+                result = interruptController.ShutdownRequested
+                    ? ExitCode.Cancelled
+                    : targetExitCode;
+            }
         }
         catch (Exception operationError)
         {
-            if (connectionCancellation is not null)
+            Exception? cleanupError = null;
+            try
             {
-                await connectionCancellation.CancelAsync();
+                if (connectionCancellation is not null)
+                {
+                    await connectionCancellation.CancelAsync();
+                }
+            }
+            catch (Exception cancellationError)
+            {
+                cleanupError = cancellationError;
             }
 
-            await ObservePendingConnectionAsync(pipeConnection);
+            try
+            {
+                await ObservePendingConnectionAsync(pipeConnection);
+            }
+            catch (Exception connectionError)
+            {
+                cleanupError = CombineErrors(cleanupError, connectionError);
+            }
+
+            var forceTerminationActive =
+                Volatile.Read(ref forceTerminationStarted) != 0;
             try
             {
                 await StopProcessAsync(
-                    process,
-                    nativeProcess,
+                    target,
                     job,
+                    targetAssigned,
                     resumed,
-                    processExit,
-                    forceTerminationStarted);
+                    forceTerminationActive,
+                    forceTerminationCompletion.Task,
+                    cancellationToken.IsCancellationRequested);
             }
-            catch (Exception cleanupError)
+            catch (Exception processCleanupError)
             {
-                throw new AggregateException(
-                    "The target process failed and the wrapper could not stop it cleanly.",
-                    operationError,
-                    cleanupError);
+                cleanupError =
+                    CombineErrors(cleanupError, processCleanupError);
             }
 
-            throw;
+            if (operationError is OperationCanceledException &&
+                forceTerminationActive &&
+                cleanupError is null &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                result = ExitCode.Cancelled;
+            }
+            else
+            {
+                failure = CombineErrors(operationError, cleanupError);
+            }
         }
         finally
         {
-            connectionCancellation?.Dispose();
-            process?.Dispose();
-        }
-    }
-
-    private static SafeFileHandle CreateJobObject()
-    {
-        var job = NativeMethods.CreateJobObject(
-            jobAttributes: nint.Zero,
-            name: null);
-        if (job.IsInvalid)
-        {
-            job.Dispose();
-            throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
-                "Failed to create the target Job Object.");
-        }
-
-        var information = new NativeMethods.JobObjectExtendedLimitInformation
-        {
-            BasicLimitInformation = new NativeMethods.JobObjectBasicLimitInformation
+            if (Volatile.Read(ref forceTerminationStarted) != 0)
             {
-                LimitFlags = NativeMethods.JobObjectLimitKillOnJobClose
+                var forceTerminationError =
+                    await forceTerminationCompletion.Task;
+                if (forceTerminationError is not null)
+                {
+                    failure = CombineErrors(
+                        failure,
+                        forceTerminationError);
+                }
             }
-        };
-        if (!NativeMethods.SetInformationJobObject(
-                job,
-                NativeMethods.JobObjectInfoClassExtendedLimitInformation,
-                ref information,
-                checked((uint)Marshal.SizeOf<NativeMethods.JobObjectExtendedLimitInformation>())))
-        {
-            job.Dispose();
-            throw new Win32Exception(
-                Marshal.GetLastWin32Error(),
-                "Failed to configure the target Job Object.");
+
+            connectionCancellation?.Dispose();
         }
 
-        return job;
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        return result;
     }
 
     private static void ForceTerminateJob(
-        SafeFileHandle job,
+        IDualModeJobObject job,
         CancellationTokenSource cancellation,
-        ref int forceTerminationStarted)
+        ref int forceTerminationStarted,
+        TaskCompletionSource<Exception?> forceTerminationCompletion)
     {
         if (Interlocked.CompareExchange(ref forceTerminationStarted, 1, 0) != 0)
         {
             return;
         }
 
+        Exception? terminationError = null;
         try
         {
-            if (!NativeMethods.TerminateJobObject(job, ExitCode.Cancelled))
-            {
-                Volatile.Write(ref forceTerminationStarted, 2);
-            }
+            job.Terminate(ExitCode.Cancelled);
         }
-        catch
+        catch (Exception exception)
         {
+            terminationError = exception;
             Volatile.Write(ref forceTerminationStarted, 2);
         }
         finally
         {
-            cancellation.Cancel();
-        }
-    }
-
-    private static void QueueMainWindowClose(Process process)
-    {
-        _ = Task.Run(() =>
-        {
             try
             {
-                if (process.MainWindowHandle != nint.Zero)
-                {
-                    process.CloseMainWindow();
-                }
+                cancellation.Cancel();
             }
-            catch (InvalidOperationException)
+            catch (Exception exception)
             {
+                terminationError =
+                    CombineErrors(terminationError, exception);
+                Volatile.Write(ref forceTerminationStarted, 2);
             }
-        });
-    }
-
-    private static unsafe StartedProcessHandles StartSuspended(
-        string applicationPath,
-        string workingDirectory,
-        string[] arguments)
-    {
-        var commandLine = NativeProcessCommandLine.Build(applicationPath, arguments);
-        char[] commandLineBuffer = [.. commandLine, '\0'];
-        var startupInfo = new NativeMethods.StartupInfo
-        {
-            Size = checked((uint)Marshal.SizeOf<NativeMethods.StartupInfo>())
-        };
-        NativeMethods.ProcessInformation processInformation;
-
-        fixed (char* commandLinePointer = commandLineBuffer)
-        {
-            var started = NativeMethods.CreateProcess(
-                applicationPath,
-                commandLinePointer,
-                nint.Zero,
-                nint.Zero,
-                inheritHandles: false,
-                CreateSuspended,
-                nint.Zero,
-                workingDirectory,
-                ref startupInfo,
-                out processInformation);
-            if (!started)
+            finally
             {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to start the target process.");
+                forceTerminationCompletion.TrySetResult(terminationError);
             }
         }
+    }
 
-        return new StartedProcessHandles(
-            new SafeProcessHandle(processInformation.Process, ownsHandle: true),
-            new SafeWaitHandle(processInformation.Thread, ownsHandle: true),
-            processInformation.ProcessId);
+    private static async Task<int> WaitForOutputAndExitAsync(
+        Task output,
+        Task<int> processExit,
+        Task<Exception?> forceTerminationCompletion,
+        Func<bool> forceTerminationStarted)
+    {
+        Task? forceToObserve = forceTerminationCompletion;
+        var outputCompleted = false;
+        var processExited = false;
+        var targetExitCode = ExitCode.RuntimeError;
+        var forcedCancellation = false;
+        while (true)
+        {
+            if (outputCompleted && processExited)
+            {
+                if (forceTerminationStarted() &&
+                    forceToObserve is not null)
+                {
+                    var lateForceError =
+                        await forceTerminationCompletion;
+                    if (lateForceError is not null)
+                    {
+                        throw lateForceError;
+                    }
+                }
+
+                return targetExitCode;
+            }
+
+            var pendingTasks = new List<Task>(3);
+            if (!outputCompleted)
+            {
+                pendingTasks.Add(output);
+            }
+
+            if (!processExited)
+            {
+                pendingTasks.Add(processExit);
+            }
+
+            if (forceToObserve is not null)
+            {
+                pendingTasks.Add(forceToObserve);
+            }
+
+            var completed = await Task.WhenAny(pendingTasks);
+            if (completed == forceToObserve)
+            {
+                var error = await forceTerminationCompletion;
+                if (error is not null)
+                {
+                    throw error;
+                }
+
+                forcedCancellation = true;
+                forceToObserve = null;
+                continue;
+            }
+
+            if (completed == processExit)
+            {
+                targetExitCode = await processExit;
+                processExited = true;
+                continue;
+            }
+
+            try
+            {
+                await output;
+            }
+            catch (OperationCanceledException) when (
+                forcedCancellation)
+            {
+            }
+
+            outputCompleted = true;
+        }
     }
 
     private static async Task ForwardOutputAsync(
         Stream pipe,
         bool noColor,
+        IDualModeOutput? output,
         CancellationToken cancellationToken)
     {
-        var decoder = new DualModeOutputDecoder(!noColor);
+        var decoder = new DualModeOutputDecoder(!noColor, output);
         await decoder.DecodeAsync(pipe, cancellationToken);
     }
 
@@ -320,73 +380,135 @@ internal static class DualModeLauncher
         catch (ObjectDisposedException)
         {
         }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     private static async Task StopProcessAsync(
-        Process? process,
-        SafeProcessHandle nativeProcess,
-        SafeFileHandle job,
+        IDualModeTargetProcess target,
+        IDualModeJobObject job,
+        bool targetAssigned,
         bool resumed,
-        Task? processExit,
-        int forceTerminationStarted)
+        bool forceTerminationActive,
+        Task<Exception?> forceTerminationCompletion,
+        bool cancellationRequested)
     {
-        if (process is null)
+        Exception? forceTerminationError = null;
+        var terminationAlreadySucceeded = false;
+        if (forceTerminationActive)
         {
-            if (!NativeMethods.TerminateProcess(
-                    nativeProcess.DangerousGetHandle(),
-                    exitCode: ExitCode.RuntimeError))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to terminate the suspended target process.");
-            }
-
-            var waitResult = NativeMethods.WaitForSingleObject(
-                nativeProcess.DangerousGetHandle(),
-                milliseconds: uint.MaxValue);
-            if (waitResult == uint.MaxValue)
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to wait for the suspended target process to exit.");
-            }
-
-            return;
+            forceTerminationError =
+                await forceTerminationCompletion;
+            terminationAlreadySucceeded =
+                forceTerminationError is null;
         }
 
         try
         {
-            if (resumed)
+            if (!terminationAlreadySucceeded)
             {
-                if (forceTerminationStarted != 1 &&
-                    !NativeMethods.TerminateJobObject(job, ExitCode.RuntimeError))
+                if (targetAssigned && resumed)
                 {
-                    throw new Win32Exception(
-                        Marshal.GetLastWin32Error(),
-                        "Failed to terminate the target Job Object.");
+                    job.Terminate(
+                        cancellationRequested
+                            ? ExitCode.Cancelled
+                            : ExitCode.RuntimeError);
+                }
+                else
+                {
+                    target.Terminate(
+                        cancellationRequested
+                            ? ExitCode.Cancelled
+                            : ExitCode.RuntimeError);
                 }
             }
-            else if (!NativeMethods.TerminateProcess(
-                         nativeProcess.DangerousGetHandle(),
-                         exitCode: ExitCode.RuntimeError))
-            {
-                throw new Win32Exception(
-                    Marshal.GetLastWin32Error(),
-                    "Failed to terminate the suspended target process.");
-            }
         }
-        catch (InvalidOperationException) when (processExit?.IsCompleted is true)
+        catch (Exception cleanupError) when (
+            forceTerminationError is not null &&
+            !target.HasExited)
+        {
+            throw new AggregateException(
+                "Forced termination and its cleanup retry both failed.",
+                forceTerminationError,
+                cleanupError);
+        }
+        catch (InvalidOperationException) when (target.HasExited)
         {
         }
-        catch (Win32Exception) when (processExit?.IsCompleted is true)
+        catch (Win32Exception) when (target.HasExited)
         {
         }
 
-        await process.WaitForExitAsync();
+        Exception? waitError = null;
+        try
+        {
+            await target.WaitForTerminationAsync();
+        }
+        catch (Exception exception)
+        {
+            waitError = exception;
+        }
+
+        var combinedCleanupError = CombineErrorsOptional(
+            forceTerminationError,
+            waitError);
+        if (combinedCleanupError is not null)
+        {
+            throw combinedCleanupError;
+        }
     }
 
-    private readonly record struct StartedProcessHandles(
-        SafeProcessHandle Process,
-        SafeWaitHandle Thread,
-        uint ProcessId);
+    private static Exception CombineErrors(
+        Exception? first,
+        Exception? second)
+    {
+        if (first is null)
+        {
+            return second ??
+                   throw new ArgumentNullException(nameof(second));
+        }
+
+        if (second is null || ContainsError(first, second))
+        {
+            return first;
+        }
+
+        if (ContainsError(second, first))
+        {
+            return second;
+        }
+
+        return new AggregateException(
+            "The launcher operation and cleanup both failed.",
+            first,
+            second);
+    }
+
+    private static bool ContainsError(
+        Exception root,
+        Exception candidate)
+    {
+        if (ReferenceEquals(root, candidate))
+        {
+            return true;
+        }
+
+        return root is AggregateException aggregate &&
+               aggregate.Flatten().InnerExceptions.Any(exception => ReferenceEquals(exception, candidate));
+    }
+
+    private static Exception? CombineErrorsOptional(
+        Exception? first,
+        Exception? second)
+    {
+        if (first is null)
+        {
+            return second;
+        }
+
+        return second is null
+            ? first
+            : CombineErrors(first, second);
+    }
 }
