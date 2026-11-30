@@ -29,7 +29,7 @@ public sealed partial class DualModeProtocolIntegrationTests
         };
 
         var result = await RunWrapperAsync(targetArguments);
-        var metadata = await ReadMetadataAsync(resultPath);
+        var metadata = await ReadCompletedMetadataAsync(resultPath);
 
         Assert.Equal(7, result.ExitCode);
         Assert.Contains("Log: Executing Class UnrealEd.MakeCommandlet", result.Output);
@@ -78,7 +78,7 @@ public sealed partial class DualModeProtocolIntegrationTests
             "--fake-metadata",
             resultPath,
             "make");
-        var metadata = await ReadMetadataAsync(resultPath);
+        var metadata = await ReadCompletedMetadataAsync(resultPath);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
@@ -310,21 +310,10 @@ public sealed partial class DualModeProtocolIntegrationTests
             "UE3DualModeConsoleWrapper",
             Guid.NewGuid() + "-" + name + ".json");
 
-    private static async Task<FakeUDKMetadata> ReadMetadataAsync(string path)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!File.Exists(path) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        }
-
-        Assert.True(File.Exists(path), $"Metadata file was not created: {path}");
-        return JsonSerializer.Deserialize<FakeUDKMetadata>(
-                   await File.ReadAllTextAsync(
-                       path,
-                       TestContext.Current.CancellationToken)) ??
-               throw new InvalidOperationException("Metadata JSON was empty.");
-    }
+    private static Task<FakeUDKMetadata> ReadCompletedMetadataAsync(string path) =>
+        WaitForMetadataAsync(
+            path,
+            static value => value is { State: "completed", PipeClosed: true });
 
     private static async Task<FakeUDKMetadata> WaitForMetadataAsync(
         string path,
