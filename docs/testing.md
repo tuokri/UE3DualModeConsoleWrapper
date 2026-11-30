@@ -22,6 +22,7 @@ without that trait is expected to pass.
 | Test class                         | Category      | Area          |
 |------------------------------------|---------------|---------------|
 | `ProgramCommandLineTests`          | `Unit`        | `CLI`         |
+| `ProgramCommandLineIntegrationTests` | `Integration` | `CLI`         |
 | `NativeProcessCommandLineTests`    | `Unit`        | `CommandLine` |
 | `DualModeOutputDecoderTests`       | `Unit`        | `Output`      |
 | `DualModeLauncherLifecycleTests`   | `Unit`        | `Lifecycle`   |

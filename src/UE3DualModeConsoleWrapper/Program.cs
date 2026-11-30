@@ -48,11 +48,32 @@ rootCommand.Options.Add(noColorOption);
 rootCommand.Arguments.Add(targetArgumentsArgument);
 rootCommand.Validators.Add(result =>
 {
-    var requestsMetadata = args.Any(static argument =>
-        argument is "--help" or "-h" or "-?" or "--version");
-    if (!requestsMetadata && !args.Contains("--", StringComparer.Ordinal))
+    var delimiterIndex = Array.IndexOf(args, "--");
+    var wrapperArgumentCount =
+        delimiterIndex < 0 ? args.Length : delimiterIndex;
+    var requestsMetadata = args
+        .Take(wrapperArgumentCount)
+        .Any(static argument =>
+            argument is "--help" or "-h" or "-?" or "--version");
+    if (requestsMetadata)
+    {
+        return;
+    }
+
+    if (delimiterIndex < 0)
     {
         result.AddError("Specify '--' before target arguments.");
+        return;
+    }
+
+    var parsedTargetArguments =
+        result.GetValue(targetArgumentsArgument) ?? [];
+    var expectedTargetArguments = args[(delimiterIndex + 1)..];
+    if (!parsedTargetArguments.SequenceEqual(
+            expectedTargetArguments,
+            StringComparer.Ordinal))
+    {
+        result.AddError("Only wrapper options may appear before '--'.");
     }
 });
 rootCommand.SetAction(async (parseResult, cancellationToken) =>
