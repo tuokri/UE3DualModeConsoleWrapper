@@ -56,6 +56,10 @@ Actions Pages. Pull-request runs upload coverage artifacts but do not deploy
 Pages. Deployment uses the Pages artifact and OpenID Connect identity; the
 repository does not publish coverage through a generated `gh-pages` branch.
 
+The CI run also publishes and smoke-tests a self-contained `win-x64` artifact,
+with portable symbols, checksums, and structured build metadata retained as
+separate evidence.
+
 ## Current class mapping
 
 | Test class                                   | Category      | Area          |

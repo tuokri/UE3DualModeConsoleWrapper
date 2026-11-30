@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+
+  release:
+    name: Publish release
+    needs: ci
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Download runtime package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-release-package-${{ github.run_number }}
+          path: artifacts/release
+
+      - name: Download symbols package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-release-symbols-${{ github.run_number }}
+          path: artifacts/release
+          merge-multiple: true
+
+      - name: Validate tag and assets
+        shell: pwsh
+        run: >-
+          ./scripts/ci/Test-ReleaseAssets.ps1
+          -Tag '${{ github.ref_name }}'
+          -AssetsPath artifacts/release
+
+      - name: Stage documentation assets
+        shell: pwsh
+        run: |
+          Copy-Item LICENSE artifacts/release/LICENSE
+          Copy-Item README.md artifacts/release/README.md
+          if (Test-Path THIRD_PARTY_NOTICES)
+          {
+            Copy-Item THIRD_PARTY_NOTICES artifacts/release/THIRD_PARTY_NOTICES
+          }
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0)
+          {
+            throw "Release $tag already exists; refusing to overwrite it."
+          }
+
+          $assets = @(
+            Get-ChildItem artifacts/release -File |
+              Where-Object {
+                $_.Name -eq 'LICENSE' -or
+                $_.Name -eq 'README.md' -or
+                $_.Name -eq 'THIRD_PARTY_NOTICES' -or
+                $_.Name -eq 'SHA256SUMS.txt' -or
+                $_.Name -eq 'build-metadata.json' -or
+                $_.Extension -eq '.zip'
+              } |
+              ForEach-Object { $_.FullName }
+          )
+          $prerelease = @()
+          if ($tag.Contains('-'))
+          {
+            $prerelease = @('--prerelease')
+          }
+
+          $releaseArguments = @(
+            'release',
+            'create',
+            $tag
+          ) + $assets + @(
+            '--verify-tag',
+            '--title',
+            $tag,
+            '--generate-notes'
+          ) + $prerelease
+          & gh @releaseArguments
+          if ($LASTEXITCODE -ne 0)
+          {
+            throw "gh release create failed with exit code $LASTEXITCODE."
+          }

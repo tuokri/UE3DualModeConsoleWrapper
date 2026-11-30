@@ -95,6 +95,29 @@ jobs:
           path: artifacts/coverage
           if-no-files-found: warn
 
+      - name: Publish and smoke test
+        shell: pwsh
+        run: ./scripts/ci/New-WindowsPackage.ps1 -Configuration Release
+
+      - name: Upload runtime package
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release-package-${{ github.run_number }}
+          path: |
+            artifacts/package/*-win-x64.zip
+            artifacts/package/SHA256SUMS.txt
+            artifacts/package/build-metadata.json
+          if-no-files-found: warn
+
+      - name: Upload symbols
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release-symbols-${{ github.run_number }}
+          path: artifacts/package/*-symbols.zip
+          if-no-files-found: warn
+
       - name: Write job summary
         if: ${{ always() }}
         shell: pwsh

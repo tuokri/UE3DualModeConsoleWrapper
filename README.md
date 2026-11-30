@@ -29,7 +29,8 @@ pwsh -File scripts/Analyze-PowerShell.ps1
 ```
 
 See [`docs/testing.md`](docs/testing.md) for CI, coverage, and test isolation
-details.
+details, and [`docs/releasing.md`](docs/releasing.md) for Pages and release
+workflow operation.
 
 ## License
 
