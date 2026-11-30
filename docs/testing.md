@@ -19,14 +19,21 @@ without that trait is expected to pass.
 
 ## Current class mapping
 
-| Test class                           | Category      | Area          |
-|--------------------------------------|---------------|---------------|
-| `ProgramCommandLineTests`            | `Unit`        | `CLI`         |
-| `ProgramCommandLineIntegrationTests` | `Integration` | `CLI`         |
-| `NativeProcessCommandLineTests`      | `Unit`        | `CommandLine` |
-| `DualModeOutputDecoderTests`         | `Unit`        | `Output`      |
-| `DualModeLauncherLifecycleTests`     | `Unit`        | `Lifecycle`   |
-| `DualModeProtocolIntegrationTests`   | `Integration` | `Protocol`    |
+| Test class                                   | Category      | Area          |
+|----------------------------------------------|---------------|---------------|
+| `ProgramCommandLineTests`                    | `Unit`        | `CLI`         |
+| `ProgramCommandLineIntegrationTests`         | `Integration` | `CLI`         |
+| `NativeProcessCommandLineTests`              | `Unit`        | `CommandLine` |
+| `DualModeOutputDecoderTests`                 | `Unit`        | `Output`      |
+| `DualModeLauncherLifecycleTests`             | `Unit`        | `Lifecycle`   |
+| `DualModeProtocolIntegrationTests`           | `Integration` | `Protocol`    |
+| `DualModeProductionProtocolIntegrationTests` | `Integration` | `Protocol`    |
+
+Wrapper integration tests normally receive a unique test-only shutdown event
+name through `UE3_DUALMODE_TEST_SHUTDOWN_EVENT`, so unrelated wrappers can run
+in parallel. One production-protocol smoke collection is serialized and uses
+the real `ComWrapperShutdown` name. This keeps plain `dotnet test` concurrent
+without allowing test cancellation to signal an unrelated FakeUDK process.
 
 ## Common filters
 

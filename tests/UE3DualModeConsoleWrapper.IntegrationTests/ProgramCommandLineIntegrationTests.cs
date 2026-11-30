@@ -187,6 +187,7 @@ public sealed class ProgramCommandLineIntegrationTests
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(["--fake-delay-ms", "200", "make"], metadata.Arguments);
+        Assert.False(metadata.ShutdownRequested);
         Assert.Contains(
             "Log: Executing Class UnrealEd.MakeCommandlet",
             result.Output,

@@ -121,6 +121,9 @@ internal static class FakeUDK
     public const string MetadataPathEnvironmentVariable =
         "UE3_FAKEUDK_METADATA_PATH";
 
+    public const string ShutdownEventNameEnvironmentVariable =
+        "UE3_DUALMODE_TEST_SHUTDOWN_EVENT";
+
     public const int MinimumCompileDelayMilliseconds = 200;
     public const int MaximumCompileDelayMilliseconds = 1000;
 
@@ -159,6 +162,14 @@ internal static class FakeUDK
         FakeUDKOptions options,
         CancellationToken cancellationToken)
     {
+        var shutdownEventName =
+            Environment.GetEnvironmentVariable(
+                ShutdownEventNameEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(shutdownEventName))
+        {
+            shutdownEventName = "ComWrapperShutdown";
+        }
+
         var metadata = new FakeUDKMetadata
         {
             Arguments = arguments,
@@ -166,7 +177,8 @@ internal static class FakeUDK
             Mode = options.Block ? "block" : options.Profile.ToString(),
             LogRouting = options.UseLogRouting,
             SelectedDelayMilliseconds = options.SelectedDelayMilliseconds,
-            ExitCode = options.ExitCode
+            ExitCode = options.ExitCode,
+            ShutdownEventName = shutdownEventName
         };
 
         WriteMetadata(options.MetadataPath, metadata);
@@ -237,7 +249,7 @@ internal static class FakeUDK
                 metadata.PipeConnected = true;
                 closeEvent = EventWaitHandle.OpenExisting(
                     "dualmode_die_event" + Environment.ProcessId);
-                shutdownEvent = EventWaitHandle.OpenExisting("ComWrapperShutdown");
+                shutdownEvent = EventWaitHandle.OpenExisting(shutdownEventName);
                 metadata.EventsOpened = true;
             }
             catch (TimeoutException)
@@ -675,6 +687,8 @@ internal static class FakeUDK
         public string? State { get; set; }
 
         public int ExitCode { get; set; }
+
+        public string ShutdownEventName { get; set; } = "";
     }
 }
 

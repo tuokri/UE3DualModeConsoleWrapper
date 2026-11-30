@@ -21,6 +21,9 @@ internal sealed class DualModeProtocolEvents : IDualModeProtocolEvents
 {
     internal const string ShutdownEventName = "ComWrapperShutdown";
 
+    internal const string ShutdownEventNameEnvironmentVariable =
+        "UE3_DUALMODE_TEST_SHUTDOWN_EVENT";
+
     private DualModeProtocolEvents(
         EventWaitHandle outputClosed,
         EventWaitHandle shutdown)
@@ -37,8 +40,17 @@ internal sealed class DualModeProtocolEvents : IDualModeProtocolEvents
         "dualmode_die_event" +
         processId.ToString(CultureInfo.InvariantCulture);
 
+    internal static string GetShutdownEventName(string? configuredName) =>
+        string.IsNullOrWhiteSpace(configuredName)
+            ? ShutdownEventName
+            : configuredName;
+
     internal static DualModeProtocolEvents Create(uint processId) =>
-        Create(GetOutputClosedEventName(processId), ShutdownEventName);
+        Create(
+            GetOutputClosedEventName(processId),
+            GetShutdownEventName(
+                Environment.GetEnvironmentVariable(
+                    ShutdownEventNameEnvironmentVariable)));
 
     internal static DualModeProtocolEvents Create(
         string outputClosedEventName,

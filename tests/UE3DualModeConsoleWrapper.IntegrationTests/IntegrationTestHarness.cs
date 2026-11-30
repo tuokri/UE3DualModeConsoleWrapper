@@ -13,9 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+using System.Collections;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using Xunit;
@@ -25,10 +27,14 @@ namespace UE3DualModeConsoleWrapper.IntegrationTests;
 internal static partial class IntegrationTestHarness
 {
     private const uint CreateNewProcessGroup = 0x00000200;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint CtrlBreakEvent = 1;
 
     internal const string FakeUDKMetadataPathEnvironmentVariable =
         "UE3_FAKEUDK_METADATA_PATH";
+
+    internal const string ShutdownEventNameEnvironmentVariable =
+        "UE3_DUALMODE_TEST_SHUTDOWN_EVENT";
 
     internal static string GetTestExecutable(string fileName)
     {
@@ -96,7 +102,7 @@ internal static partial class IntegrationTestHarness
         StartProcess(
             GetTestExecutable("UE3DualModeConsoleWrapper.exe"),
             arguments,
-            environment);
+            CreateWrapperEnvironment(environment));
 
     internal static Process StartTargetWrapper(
         params string[] targetArguments) =>
@@ -109,7 +115,20 @@ internal static partial class IntegrationTestHarness
         ]);
 
     internal static Process StartTargetWrapperProcessGroup(
-        params string[] targetArguments)
+        params string[] targetArguments) =>
+        StartTargetWrapperProcessGroup(
+            isolateShutdownEvent: true,
+            targetArguments);
+
+    internal static Process StartTargetWrapperProcessGroupWithProductionEvent(
+        params string[] targetArguments) =>
+        StartTargetWrapperProcessGroup(
+            isolateShutdownEvent: false,
+            targetArguments);
+
+    private static Process StartTargetWrapperProcessGroup(
+        bool isolateShutdownEvent,
+        string[] targetArguments)
     {
         var wrapperPath = GetTestExecutable(
             "UE3DualModeConsoleWrapper.exe");
@@ -122,6 +141,12 @@ internal static partial class IntegrationTestHarness
                 .. targetArguments
             ]);
         var commandLineBuffer = (commandLine + '\0').ToCharArray();
+        var environmentBuffer =
+            CreateEnvironmentBlock(
+                    CreateWrapperEnvironment(
+                        environment: null,
+                        isolateShutdownEvent))
+                .ToCharArray();
         var startupInfo = new StartupInfo
         {
             Size = checked((uint)Marshal.SizeOf<StartupInfo>())
@@ -130,6 +155,7 @@ internal static partial class IntegrationTestHarness
         unsafe
         {
             fixed (char* commandLinePointer = commandLineBuffer)
+            fixed (char* environmentPointer = environmentBuffer)
             {
                 if (!CreateProcess(
                         wrapperPath,
@@ -137,8 +163,8 @@ internal static partial class IntegrationTestHarness
                         nint.Zero,
                         nint.Zero,
                         inheritHandles: false,
-                        CreateNewProcessGroup,
-                        nint.Zero,
+                        CreateNewProcessGroup | CreateUnicodeEnvironment,
+                        (nint)environmentPointer,
                         AppContext.BaseDirectory,
                         ref startupInfo,
                         out var processInformation))
@@ -181,7 +207,7 @@ internal static partial class IntegrationTestHarness
         RunProcessAsync(
             GetTestExecutable("UE3DualModeConsoleWrapper.exe"),
             arguments,
-            environment);
+            CreateWrapperEnvironment(environment));
 
     internal static Task<TestProcessResult> RunTargetWrapperAsync(
         params string[] targetArguments) =>
@@ -204,6 +230,67 @@ internal static partial class IntegrationTestHarness
             Path.GetTempPath(),
             "UE3DualModeConsoleWrapper",
             Guid.NewGuid() + "-" + name + ".json");
+
+    private static IReadOnlyDictionary<string, string?> CreateWrapperEnvironment(
+        IReadOnlyDictionary<string, string?>? environment,
+        bool isolateShutdownEvent = true)
+    {
+        var result = environment is null
+            ? new Dictionary<string, string?>(
+                StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string?>(
+                environment,
+                StringComparer.OrdinalIgnoreCase);
+        result[ShutdownEventNameEnvironmentVariable] =
+            isolateShutdownEvent
+                ? "ComWrapperShutdown.Test." + Guid.NewGuid().ToString("N")
+                : null;
+        return result;
+    }
+
+    private static string CreateEnvironmentBlock(
+        IReadOnlyDictionary<string, string?> overrides)
+    {
+        var variables = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (DictionaryEntry variable in
+                 Environment.GetEnvironmentVariables())
+        {
+            var name = variable.Key.ToString();
+            var value = variable.Value?.ToString();
+            if (name is not null && value is not null)
+            {
+                variables[name] = value;
+            }
+        }
+
+        foreach (var (name, value) in overrides)
+        {
+            if (value is null)
+            {
+                variables.Remove(name);
+            }
+            else
+            {
+                variables[name] = value;
+            }
+        }
+
+        var builder = new StringBuilder();
+        foreach (var (name, value) in variables
+                     .OrderBy(
+                         static entry => entry.Key,
+                         StringComparer.OrdinalIgnoreCase))
+        {
+            builder.Append(name);
+            builder.Append('=');
+            builder.Append(value);
+            builder.Append('\0');
+        }
+
+        builder.Append('\0');
+        return builder.ToString();
+    }
 
     internal static Task<FakeUDKMetadata> ReadCompletedMetadataAsync(
         string path) =>
@@ -346,4 +433,6 @@ internal sealed class FakeUDKMetadata
     public string? State { get; init; }
 
     public int ExitCode { get; init; }
+
+    public string ShutdownEventName { get; init; } = "";
 }

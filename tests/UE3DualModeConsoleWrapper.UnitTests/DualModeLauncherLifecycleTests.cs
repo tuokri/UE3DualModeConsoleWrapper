@@ -24,6 +24,20 @@ namespace UE3DualModeConsoleWrapper.UnitTests;
 [Trait("Area", "Lifecycle")]
 public sealed class DualModeLauncherLifecycleTests
 {
+    [Theory]
+    [InlineData(null, "ComWrapperShutdown")]
+    [InlineData("", "ComWrapperShutdown")]
+    [InlineData(" ", "ComWrapperShutdown")]
+    [InlineData("ComWrapperShutdown.Test.abc123", "ComWrapperShutdown.Test.abc123")]
+    public void ResolvesShutdownEventName(
+        string? configuredName,
+        string expected)
+    {
+        Assert.Equal(
+            expected,
+            DualModeProtocolEvents.GetShutdownEventName(configuredName));
+    }
+
     [Fact]
     public void CreatesManualResetProtocolEvents()
     {

@@ -50,8 +50,12 @@ public sealed class DualModeProtocolIntegrationTests
         Assert.Equal(targetArguments, metadata.Arguments);
         Assert.True(metadata.PipeConnected);
         Assert.True(metadata.PipeClosed);
+        Assert.False(metadata.ShutdownRequested);
         Assert.Equal(4, metadata.CompletedStages);
         Assert.Equal(200, metadata.SelectedDelayMilliseconds);
+        Assert.NotEqual(
+            DualModeProtocolEvents.ShutdownEventName,
+            metadata.ShutdownEventName);
     }
 
     [Fact(Timeout = 30_000)]
@@ -104,63 +108,6 @@ public sealed class DualModeProtocolIntegrationTests
             result.Output);
         Assert.True(metadata.UsedConsoleFallback);
         Assert.False(metadata.PipeConnected);
-    }
-
-    [Fact(Timeout = 30_000)]
-    public async Task SupportsTwoStageConsoleInterruption()
-    {
-        _ = TestContext.Current.CancellationToken;
-        var resultPath =
-            IntegrationTestHarness.CreateMetadataPath("two-stage");
-        using var wrapper =
-            IntegrationTestHarness.StartTargetWrapperProcessGroup(
-                "--fake-block",
-                "--fake-descendant",
-                "--fake-hold-after-shutdown",
-                "--fake-metadata",
-                resultPath);
-
-        try
-        {
-            var connected = await IntegrationTestHarness.WaitForMetadataAsync(
-                resultPath,
-                value => value is
-                {
-                    EventsOpened: true,
-                    PipeConnected: true,
-                    ChildPid: not null,
-                    ChildReadyPath: not null
-                } &&
-                         File.Exists(value.ChildReadyPath));
-            var targetPid = connected.Pid;
-            Debug.Assert(connected.ChildPid != null);
-            var childPid = connected.ChildPid.Value;
-
-            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
-            _ = await IntegrationTestHarness.WaitForMetadataAsync(
-                resultPath,
-                value => value is { ShutdownRequested: true, State: "shutdown-held" });
-
-            Assert.False(wrapper.HasExited);
-            AssertProcessAlive(targetPid);
-            AssertProcessAlive(childPid);
-
-            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
-            await wrapper.WaitForExitAsync(TestContext.Current.CancellationToken);
-
-            Assert.Equal(ExitCode.Cancelled, wrapper.ExitCode);
-            AssertProcessGone(targetPid);
-            AssertProcessGone(childPid);
-        }
-        finally
-        {
-            if (!wrapper.HasExited)
-            {
-                wrapper.Kill();
-                await wrapper.WaitForExitAsync(
-                    TestContext.Current.CancellationToken);
-            }
-        }
     }
 
     [Fact(Timeout = 30_000)]
