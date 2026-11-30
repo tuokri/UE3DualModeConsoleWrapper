@@ -69,21 +69,14 @@ internal static class DualModeLauncher
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
                 inBufferSize: 1024,
                 outBufferSize: 1024);
-            using var outputClosedEvent = new EventWaitHandle(
-                initialState: false,
-                EventResetMode.ManualReset,
-                "dualmode_die_event" + started.ProcessId.ToString(CultureInfo.InvariantCulture));
-            // The target signals this event when it closes its output-pipe client.
-            using var shutdownEvent = new EventWaitHandle(
-                initialState: false,
-                EventResetMode.ManualReset,
-                "ComWrapperShutdown");
+            using var protocolEvents =
+                DualModeProtocolEvents.Create(started.ProcessId);
             connectionCancellation =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var interruptController = new ConsoleInterruptController(
                 () =>
                 {
-                    shutdownEvent.Set();
+                    protocolEvents.Shutdown.Set();
                     QueueMainWindowClose(process);
                 },
                 () =>

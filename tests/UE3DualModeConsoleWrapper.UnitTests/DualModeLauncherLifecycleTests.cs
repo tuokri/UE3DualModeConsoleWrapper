@@ -24,11 +24,25 @@ namespace UE3DualModeConsoleWrapper.UnitTests;
 public sealed class DualModeLauncherLifecycleTests
 {
     [Fact]
-    [Trait("Status", "TODO")]
     public void CreatesManualResetProtocolEvents()
     {
-        // TODO: Verify dualmode_die_event<PID> and ComWrapperShutdown are manual reset.
-        Assert.Fail("TODO: Verify protocol event reset modes.");
+        const uint processId = 0x12345678;
+        Assert.Equal(
+            "dualmode_die_event305419896",
+            DualModeProtocolEvents.GetOutputClosedEventName(processId));
+        Assert.Equal(
+            "ComWrapperShutdown",
+            DualModeProtocolEvents.ShutdownEventName);
+
+        var suffix = Guid.NewGuid().ToString("N");
+        var outputClosedEventName = "dual-mode-output-" + suffix;
+        var shutdownEventName = "dual-mode-shutdown-" + suffix;
+        using var events = DualModeProtocolEvents.Create(
+            outputClosedEventName,
+            shutdownEventName);
+
+        AssertManualReset(events.OutputClosed, outputClosedEventName);
+        AssertManualReset(events.Shutdown, shutdownEventName);
     }
 
     [Fact]
@@ -83,5 +97,20 @@ public sealed class DualModeLauncherLifecycleTests
     {
         // TODO: Cover start, job assignment, resume, pipe, and cleanup failures.
         Assert.Fail("TODO: Verify lifecycle failure cleanup.");
+    }
+
+    private static void AssertManualReset(
+        EventWaitHandle waitHandle,
+        string eventName)
+    {
+        using var observer = EventWaitHandle.OpenExisting(eventName);
+        Assert.False(observer.WaitOne(0));
+
+        waitHandle.Set();
+        Assert.True(observer.WaitOne(0));
+        Assert.True(observer.WaitOne(0));
+
+        waitHandle.Reset();
+        Assert.False(observer.WaitOne(0));
     }
 }
