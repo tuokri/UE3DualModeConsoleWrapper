@@ -19,14 +19,14 @@ without that trait is expected to pass.
 
 ## Current class mapping
 
-| Test class                         | Category      | Area          |
-|------------------------------------|---------------|---------------|
-| `ProgramCommandLineTests`          | `Unit`        | `CLI`         |
+| Test class                           | Category      | Area          |
+|--------------------------------------|---------------|---------------|
+| `ProgramCommandLineTests`            | `Unit`        | `CLI`         |
 | `ProgramCommandLineIntegrationTests` | `Integration` | `CLI`         |
-| `NativeProcessCommandLineTests`    | `Unit`        | `CommandLine` |
-| `DualModeOutputDecoderTests`       | `Unit`        | `Output`      |
-| `DualModeLauncherLifecycleTests`   | `Unit`        | `Lifecycle`   |
-| `DualModeProtocolIntegrationTests` | `Integration` | `Protocol`    |
+| `NativeProcessCommandLineTests`      | `Unit`        | `CommandLine` |
+| `DualModeOutputDecoderTests`         | `Unit`        | `Output`      |
+| `DualModeLauncherLifecycleTests`     | `Unit`        | `Lifecycle`   |
+| `DualModeProtocolIntegrationTests`   | `Integration` | `Protocol`    |
 
 ## Common filters
 
