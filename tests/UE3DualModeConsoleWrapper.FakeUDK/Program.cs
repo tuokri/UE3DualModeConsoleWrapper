@@ -76,7 +76,9 @@ command.SetAction(async (parseResult, cancellationToken) =>
                                         FakeUDK.MaximumCompileDelayMilliseconds + 1),
         ConnectionDelayMilliseconds = parseResult.GetValue(connectDelayOption) ?? 0,
         DelayAfterCloseMilliseconds = parseResult.GetValue(closeDelayOption) ?? 0,
-        MetadataPath = parseResult.GetValue(metadataOption)
+        MetadataPath = parseResult.GetValue(metadataOption) ??
+                       Environment.GetEnvironmentVariable(
+                           FakeUDK.MetadataPathEnvironmentVariable)
     };
 
     options.Validate();
@@ -100,6 +102,8 @@ internal static class FakeUDK
 {
     private const string ColorMarker = "`~[~`";
     private const string ResetCommand = "Reset";
+    public const string MetadataPathEnvironmentVariable =
+        "UE3_FAKEUDK_METADATA_PATH";
     public const int MinimumCompileDelayMilliseconds = 200;
     public const int MaximumCompileDelayMilliseconds = 1000;
 

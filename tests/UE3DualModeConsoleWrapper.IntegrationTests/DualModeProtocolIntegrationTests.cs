@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
-using System.Text.Json;
 using Xunit;
 
 namespace UE3DualModeConsoleWrapper.IntegrationTests;
@@ -17,7 +16,8 @@ public sealed partial class DualModeProtocolIntegrationTests
     public async Task ForwardsArgumentsOutputAndExitCode()
     {
         _ = TestContext.Current.CancellationToken;
-        var resultPath = CreateMetadataPath("forwarding");
+        var resultPath =
+            IntegrationTestHarness.CreateMetadataPath("forwarding");
         var targetArguments = new[]
         {
             "--fake-metadata", resultPath,
@@ -28,8 +28,10 @@ public sealed partial class DualModeProtocolIntegrationTests
             "-useunpublished"
         };
 
-        var result = await RunWrapperAsync(targetArguments);
-        var metadata = await ReadCompletedMetadataAsync(resultPath);
+        var result =
+            await IntegrationTestHarness.RunTargetWrapperAsync(targetArguments);
+        var metadata =
+            await IntegrationTestHarness.ReadCompletedMetadataAsync(resultPath);
 
         Assert.Equal(7, result.ExitCode);
         Assert.Contains("Log: Executing Class UnrealEd.MakeCommandlet", result.Output);
@@ -44,14 +46,16 @@ public sealed partial class DualModeProtocolIntegrationTests
     public async Task HandlesExitBeforePipeConnection()
     {
         _ = TestContext.Current.CancellationToken;
-        var zeroResultPath = CreateMetadataPath("no-connect-zero");
-        var zero = await RunWrapperAsync(
+        var zeroResultPath =
+            IntegrationTestHarness.CreateMetadataPath("no-connect-zero");
+        var zero = await IntegrationTestHarness.RunTargetWrapperAsync(
             "--fake-no-connect",
             "--fake-metadata",
             zeroResultPath);
 
-        var sevenResultPath = CreateMetadataPath("no-connect-seven");
-        var seven = await RunWrapperAsync(
+        var sevenResultPath =
+            IntegrationTestHarness.CreateMetadataPath("no-connect-seven");
+        var seven = await IntegrationTestHarness.RunTargetWrapperAsync(
             "--fake-no-connect",
             "--fake-exit-code",
             "7",
@@ -71,14 +75,16 @@ public sealed partial class DualModeProtocolIntegrationTests
     public async Task FakeUDKFallsBackToConsoleWhenPipeIsAbsent()
     {
         _ = TestContext.Current.CancellationToken;
-        var resultPath = CreateMetadataPath("standalone-fallback");
-        var result = await RunFakeUDKAsync(
+        var resultPath =
+            IntegrationTestHarness.CreateMetadataPath("standalone-fallback");
+        var result = await IntegrationTestHarness.RunFakeUDKAsync(
             "--fake-delay-ms",
             "200",
             "--fake-metadata",
             resultPath,
             "make");
-        var metadata = await ReadCompletedMetadataAsync(resultPath);
+        var metadata =
+            await IntegrationTestHarness.ReadCompletedMetadataAsync(resultPath);
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(
@@ -92,7 +98,8 @@ public sealed partial class DualModeProtocolIntegrationTests
     public async Task SupportsTwoStageConsoleInterruption()
     {
         _ = TestContext.Current.CancellationToken;
-        var resultPath = CreateMetadataPath("two-stage");
+        var resultPath =
+            IntegrationTestHarness.CreateMetadataPath("two-stage");
         using var wrapper = StartWrapperProcessGroup(
             "--fake-block",
             "--fake-descendant",
@@ -102,7 +109,7 @@ public sealed partial class DualModeProtocolIntegrationTests
 
         try
         {
-            var connected = await WaitForMetadataAsync(
+            var connected = await IntegrationTestHarness.WaitForMetadataAsync(
                 resultPath,
                 value => value is
                 {
@@ -117,7 +124,7 @@ public sealed partial class DualModeProtocolIntegrationTests
             var childPid = connected.ChildPid.Value;
 
             GenerateConsoleCtrlEvent(CtrlBreakEvent, (uint)wrapper.Id);
-            _ = await WaitForMetadataAsync(
+            _ = await IntegrationTestHarness.WaitForMetadataAsync(
                 resultPath,
                 value => value is { ShutdownRequested: true, State: "shutdown-held" });
 
@@ -152,8 +159,9 @@ public sealed partial class DualModeProtocolIntegrationTests
 
     private static async Task VerifyAbruptJobCleanupAsync()
     {
-        var resultPath = CreateMetadataPath("abrupt-job-close");
-        var wrapper = StartWrapper(
+        var resultPath =
+            IntegrationTestHarness.CreateMetadataPath("abrupt-job-close");
+        var wrapper = IntegrationTestHarness.StartTargetWrapper(
             "--fake-descendant",
             "--fake-block",
             "--fake-metadata",
@@ -161,7 +169,8 @@ public sealed partial class DualModeProtocolIntegrationTests
 
         try
         {
-            var metadata = await WaitForMetadataAsync(
+            var metadata =
+                await IntegrationTestHarness.WaitForMetadataAsync(
                 resultPath,
                 value => value.ChildPid.HasValue);
             var parentPid = metadata.Pid;
@@ -185,19 +194,16 @@ public sealed partial class DualModeProtocolIntegrationTests
         }
     }
 
-    private static Process StartWrapper(params string[] targetArguments) =>
-        StartProcess(
-            GetTestExecutable("UE3DualModeConsoleWrapper.exe"),
-            ["--executable", GetTestExecutable("FakeUDK.exe"), "--", .. targetArguments]);
-
     private static Process StartWrapperProcessGroup(params string[] targetArguments)
     {
-        var wrapperPath = GetTestExecutable("UE3DualModeConsoleWrapper.exe");
+        var wrapperPath =
+            IntegrationTestHarness.GetTestExecutable(
+                "UE3DualModeConsoleWrapper.exe");
         var commandLine = NativeProcessCommandLine.Build(
             wrapperPath,
             [
                 "--executable",
-                GetTestExecutable("FakeUDK.exe"),
+                IntegrationTestHarness.GetTestExecutable("FakeUDK.exe"),
                 "--",
                 .. targetArguments
             ]);
@@ -245,108 +251,6 @@ public sealed partial class DualModeProtocolIntegrationTests
                 }
             }
         }
-    }
-
-    private static async Task<TestProcessResult> RunWrapperAsync(
-        params string[] targetArguments)
-    {
-        using var process = StartWrapper(targetArguments);
-        var outputTask = process.StandardOutput.ReadToEndAsync(
-            TestContext.Current.CancellationToken);
-        var errorTask = process.StandardError.ReadToEndAsync(
-            TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return new TestProcessResult(
-            process.ExitCode,
-            await outputTask + await errorTask);
-    }
-
-    private static async Task<TestProcessResult> RunFakeUDKAsync(
-        params string[] arguments)
-    {
-        using var process = StartProcess(
-            GetTestExecutable("FakeUDK.exe"),
-            arguments);
-        var outputTask = process.StandardOutput.ReadToEndAsync(
-            TestContext.Current.CancellationToken);
-        var errorTask = process.StandardError.ReadToEndAsync(
-            TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        return new TestProcessResult(
-            process.ExitCode,
-            await outputTask + await errorTask);
-    }
-
-    private static Process StartProcess(
-        string executable,
-        IReadOnlyList<string> arguments)
-    {
-        var startInfo = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        foreach (var argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
-        return Process.Start(startInfo) ??
-               throw new InvalidOperationException($"Failed to start {executable}.");
-    }
-
-    private static string GetTestExecutable(string fileName)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, fileName);
-        Assert.True(File.Exists(path), $"Expected test executable at '{path}'.");
-        return path;
-    }
-
-    private static string CreateMetadataPath(string name) =>
-        Path.Combine(
-            Path.GetTempPath(),
-            "UE3DualModeConsoleWrapper",
-            Guid.NewGuid() + "-" + name + ".json");
-
-    private static Task<FakeUDKMetadata> ReadCompletedMetadataAsync(string path) =>
-        WaitForMetadataAsync(
-            path,
-            static value => value is { State: "completed", PipeClosed: true });
-
-    private static async Task<FakeUDKMetadata> WaitForMetadataAsync(
-        string path,
-        Func<FakeUDKMetadata, bool> predicate)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (File.Exists(path))
-            {
-                try
-                {
-                    var metadata = JsonSerializer.Deserialize<FakeUDKMetadata>(
-                        await File.ReadAllTextAsync(
-                            path,
-                            TestContext.Current.CancellationToken));
-                    if (metadata is not null && predicate(metadata))
-                    {
-                        return metadata;
-                    }
-                }
-                catch (IOException)
-                {
-                }
-                catch (JsonException)
-                {
-                }
-            }
-
-            await Task.Delay(25, TestContext.Current.CancellationToken);
-        }
-
-        throw new TimeoutException($"Metadata condition was not reached for '{path}'.");
     }
 
     private static void AssertProcessGone(int processId)
@@ -431,32 +335,4 @@ public sealed partial class DualModeProtocolIntegrationTests
         uint ctrlEvent,
         uint processGroupId);
 
-    private sealed record TestProcessResult(int ExitCode, string Output);
-
-    private sealed class FakeUDKMetadata
-    {
-        public string[] Arguments { get; init; } = [];
-
-        public int Pid { get; init; }
-
-        public int? ChildPid { get; init; }
-
-        public string? ChildReadyPath { get; init; }
-
-        public bool PipeConnected { get; init; }
-
-        public bool PipeClosed { get; init; }
-
-        public bool EventsOpened { get; init; }
-
-        public bool ShutdownRequested { get; init; }
-
-        public bool UsedConsoleFallback { get; init; }
-
-        public int SelectedDelayMilliseconds { get; init; }
-
-        public int CompletedStages { get; init; }
-
-        public string? State { get; init; }
-    }
 }
