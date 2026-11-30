@@ -17,6 +17,40 @@ trait would be redundant.
 The existing `Status=TODO` trait is independent of category and area. A test
 without that trait is expected to pass.
 
+## CI process-leak check
+
+The Windows CI job records `FakeUDK.exe` process IDs immediately before it
+starts the integration tests and checks them again after the suite. CI fails if
+a new FakeUDK process remains alive. This protects the Job Object, cancellation,
+and process-tree cleanup behavior: a test target must not survive its wrapper.
+
+The post-test check runs even when a test fails and uploads the baseline and
+post-test process snapshots. It compares process creation identities, so a
+pre-existing process on the runner is not reported as an orphan.
+
+## CI workflow
+
+`ci.yml` runs on pull requests, pushes to `master`, manual dispatch, and
+`workflow_call`. It uses `windows-latest`, the SDK from `global.json`, locked
+NuGet restore, PSScriptAnalyzer 1.25.0, Release warnings-as-errors build, and the
+full Release test suite.
+
+The package vulnerability command is informational for advisories:
+
+```powershell
+dotnet list UE3DualModeConsoleWrapper.slnx package `
+  --vulnerable `
+  --include-transitive
+```
+
+The command still fails on an operational tool/network error, but the mere
+presence of a reported package advisory does not make the workflow fail.
+
+CI generates TRX test reports, merged Cobertura/HTML coverage, and a process-leak
+snapshot. These structured artifacts use GitHub's repository-default retention
+period. Raw command output remains in the GitHub Actions job log, which GitHub
+retains with the run.
+
 ## Current class mapping
 
 | Test class                                   | Category      | Area          |
@@ -41,6 +75,13 @@ Run all unit tests:
 
 ```powershell
 dotnet test --configuration Release -- --filter-trait "Category=Unit"
+```
+
+Reproduce the complete Release coverage path:
+
+```powershell
+dotnet build --configuration Release
+pwsh -File scripts/Generate-Coverage.ps1 -SkipBuild
 ```
 
 Run all integration tests:

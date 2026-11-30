@@ -27,18 +27,21 @@ $repositoryRoot = (Resolve-Path -Path (Join-Path -Path $PSScriptRoot -ChildPath 
 $artifactsPath = Join-Path -Path $repositoryRoot -ChildPath $ArtifactsDirectory
 $rawCoveragePath = Join-Path -Path $artifactsPath -ChildPath 'coverage/raw'
 $reportPath = Join-Path -Path $artifactsPath -ChildPath 'coverage/report'
+$testResultsPath = Join-Path -Path $artifactsPath -ChildPath 'test-results'
 $unitReport = Join-Path -Path $rawCoveragePath -ChildPath 'unit.cobertura.xml'
 $integrationReport = Join-Path -Path $rawCoveragePath -ChildPath 'integration.cobertura.xml'
 $testProjects = @(
     @{
-        Project = 'tests\UE3DualModeConsoleWrapper.UnitTests\UE3DualModeConsoleWrapper.UnitTests.csproj'
-        Report  = $unitReport
-        Name    = 'unit'
+        Project    = 'tests\UE3DualModeConsoleWrapper.UnitTests\UE3DualModeConsoleWrapper.UnitTests.csproj'
+        Report     = $unitReport
+        TestReport = Join-Path -Path $testResultsPath -ChildPath 'unit-tests.trx'
+        Name       = 'unit'
     },
     @{
-        Project = 'tests\UE3DualModeConsoleWrapper.IntegrationTests\UE3DualModeConsoleWrapper.IntegrationTests.csproj'
-        Report  = $integrationReport
-        Name    = 'integration'
+        Project    = 'tests\UE3DualModeConsoleWrapper.IntegrationTests\UE3DualModeConsoleWrapper.IntegrationTests.csproj'
+        Report     = $integrationReport
+        TestReport = Join-Path -Path $testResultsPath -ChildPath 'integration-tests.trx'
+        Name       = 'integration'
     }
 )
 
@@ -74,6 +77,7 @@ try
     }
 
     New-Item -ItemType Directory -Force -Path $rawCoveragePath | Out-Null
+    New-Item -ItemType Directory -Force -Path $testResultsPath | Out-Null
     if (Test-Path -LiteralPath $reportPath)
     {
         Remove-Item -LiteralPath $reportPath -Recurse -Force
@@ -93,6 +97,9 @@ try
             '--coverage'
             '--coverage-output-format', 'cobertura'
             '--coverage-output', $test.Report
+            '--report-xunit-trx'
+            '--report-xunit-trx-filename', ([IO.Path]::GetFileName($test.TestReport))
+            '--results-directory', $testResultsPath
         )
         & dotnet @testArguments
         $testExitCodes += $LASTEXITCODE
@@ -100,12 +107,15 @@ try
 
     $missingReports = @(
         $testProjects |
-            Where-Object { -not (Test-Path -LiteralPath $_.Report) } |
+            Where-Object {
+                -not (Test-Path -LiteralPath $_.Report) -or
+                -not (Test-Path -LiteralPath $_.TestReport)
+            } |
             ForEach-Object { $_.Name }
     )
     if ($missingReports.Count -gt 0)
     {
-        throw "Coverage files were not generated for: $( $missingReports -join ', ' )."
+        throw "Coverage or test-result files were not generated for: $( $missingReports -join ', ' )."
     }
 
     $reportGeneratorArguments = @(

@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches:
@@ -10,9 +11,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -25,15 +31,29 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Set up PSScriptAnalyzer
+        shell: pwsh
+        run: >-
+          Install-Module PSScriptAnalyzer
+          -RequiredVersion 1.25.0
+          -Scope CurrentUser
+          -Force
+          -Repository PSGallery
+
       - name: Restore
         run: dotnet restore UE3DualModeConsoleWrapper.slnx --locked-mode
 
       - name: Verify formatting
-        run: dotnet format UE3DualModeConsoleWrapper.slnx --no-restore --verify-no-changes
+        run: >-
+          dotnet format UE3DualModeConsoleWrapper.slnx
+          --no-restore
+          --verify-no-changes
 
       - name: Analyze PowerShell
         shell: pwsh
-        run: ./scripts/Analyze-PowerShell.ps1 -OutputFormat GitHub
+        run: |
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+          ./scripts/Analyze-PowerShell.ps1 -OutputFormat GitHub
 
       - name: Build Release
         run: >-
@@ -41,3 +61,43 @@ jobs:
           --configuration Release
           --no-restore
           -warnaserror
+
+      - name: Audit packages
+        run: >-
+          dotnet list UE3DualModeConsoleWrapper.slnx package
+          --vulnerable
+          --include-transitive
+
+      - name: Capture process baseline
+        shell: pwsh
+        run: >-
+          ./scripts/ci/Test-NoOrphanFakeUDK.ps1
+          -BaselinePath artifacts/processes/fakeudk-before.json
+          -CaptureBaseline
+
+      - name: Test with coverage
+        shell: pwsh
+        run: ./scripts/Generate-Coverage.ps1 -SkipBuild
+
+      - name: Verify no orphan FakeUDK
+        if: ${{ always() && hashFiles('artifacts/processes/fakeudk-before.json') != '' }}
+        shell: pwsh
+        run: >-
+          ./scripts/ci/Test-NoOrphanFakeUDK.ps1
+          -BaselinePath artifacts/processes/fakeudk-before.json
+          -ResultPath artifacts/processes/fakeudk-after.json
+
+      - name: Write job summary
+        if: ${{ always() }}
+        shell: pwsh
+        run: ./scripts/ci/Write-GitHubSummary.ps1
+
+      - name: Upload CI evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release-ci-${{ github.run_number }}
+          path: |
+            artifacts/test-results
+            artifacts/processes
+          if-no-files-found: warn
