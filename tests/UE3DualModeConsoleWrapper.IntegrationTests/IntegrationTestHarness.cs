@@ -13,14 +13,20 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using Xunit;
 
 namespace UE3DualModeConsoleWrapper.IntegrationTests;
 
-internal static class IntegrationTestHarness
+internal static partial class IntegrationTestHarness
 {
+    private const uint CreateNewProcessGroup = 0x00000200;
+    private const uint CtrlBreakEvent = 1;
+
     internal const string FakeUDKMetadataPathEnvironmentVariable =
         "UE3_FAKEUDK_METADATA_PATH";
 
@@ -102,6 +108,73 @@ internal static class IntegrationTestHarness
             .. targetArguments
         ]);
 
+    internal static Process StartTargetWrapperProcessGroup(
+        params string[] targetArguments)
+    {
+        var wrapperPath = GetTestExecutable(
+            "UE3DualModeConsoleWrapper.exe");
+        var commandLine = NativeProcessCommandLine.Build(
+            wrapperPath,
+            [
+                "--executable",
+                GetTestExecutable("FakeUDK.exe"),
+                "--",
+                .. targetArguments
+            ]);
+        var commandLineBuffer = (commandLine + '\0').ToCharArray();
+        var startupInfo = new StartupInfo
+        {
+            Size = checked((uint)Marshal.SizeOf<StartupInfo>())
+        };
+
+        unsafe
+        {
+            fixed (char* commandLinePointer = commandLineBuffer)
+            {
+                if (!CreateProcess(
+                        wrapperPath,
+                        commandLinePointer,
+                        nint.Zero,
+                        nint.Zero,
+                        inheritHandles: false,
+                        CreateNewProcessGroup,
+                        nint.Zero,
+                        AppContext.BaseDirectory,
+                        ref startupInfo,
+                        out var processInformation))
+                {
+                    throw new Win32Exception(
+                        Marshal.GetLastPInvokeError(),
+                        "Failed to start wrapper process group.");
+                }
+
+                using var threadHandle = new SafeWaitHandle(
+                    processInformation.Thread,
+                    ownsHandle: true);
+                var processHandle = new SafeWaitHandle(
+                    processInformation.Process,
+                    ownsHandle: true);
+                try
+                {
+                    return Process.GetProcessById(
+                        checked((int)processInformation.ProcessId));
+                }
+                finally
+                {
+                    processHandle.Dispose();
+                }
+            }
+        }
+    }
+
+    internal static void SendCtrlBreakEvent(Process process)
+    {
+        Assert.True(
+            GenerateConsoleCtrlEvent(CtrlBreakEvent, (uint)process.Id),
+            $"Failed to send CTRL+BREAK to process group {process.Id}: " +
+            Marshal.GetLastPInvokeError());
+    }
+
     internal static Task<TestProcessResult> RunWrapperAsync(
         IReadOnlyList<string> arguments,
         IReadOnlyDictionary<string, string?>? environment = null) =>
@@ -172,6 +245,62 @@ internal static class IntegrationTestHarness
         throw new TimeoutException(
             $"Metadata condition was not reached for '{path}'.");
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public uint Size;
+        public nint Reserved;
+        public nint Desktop;
+        public nint Title;
+        public uint X;
+        public uint Y;
+        public uint XSize;
+        public uint YSize;
+        public uint XCountChars;
+        public uint YCountChars;
+        public uint FillAttribute;
+        public uint Flags;
+        public ushort ShowWindow;
+        public ushort Reserved2Size;
+        public nint Reserved2;
+        public nint StandardInput;
+        public nint StandardOutput;
+        public nint StandardError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public nint Process;
+        public nint Thread;
+        public uint ProcessId;
+        public uint ThreadId;
+    }
+
+    [LibraryImport(
+        "kernel32.dll",
+        EntryPoint = "CreateProcessW",
+        StringMarshalling = StringMarshalling.Utf16,
+        SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CreateProcess(
+        string applicationName,
+        char* commandLine,
+        nint processAttributes,
+        nint threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+        uint creationFlags,
+        nint environment,
+        string currentDirectory,
+        ref StartupInfo startupInfo,
+        out ProcessInformation processInformation);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GenerateConsoleCtrlEvent(
+        uint ctrlEvent,
+        uint processGroupId);
 }
 
 internal sealed record TestProcessResult(

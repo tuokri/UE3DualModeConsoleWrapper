@@ -14,10 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System.Diagnostics;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Microsoft.Win32.SafeHandles;
 using Xunit;
 
 namespace UE3DualModeConsoleWrapper.IntegrationTests;
@@ -25,7 +22,7 @@ namespace UE3DualModeConsoleWrapper.IntegrationTests;
 [SupportedOSPlatform("windows")]
 [Trait("Category", "Integration")]
 [Trait("Area", "Protocol")]
-public sealed partial class DualModeProtocolIntegrationTests
+public sealed class DualModeProtocolIntegrationTests
 {
     [Fact(Timeout = 30_000)]
     public async Task ForwardsArgumentsOutputAndExitCode()
@@ -115,12 +112,13 @@ public sealed partial class DualModeProtocolIntegrationTests
         _ = TestContext.Current.CancellationToken;
         var resultPath =
             IntegrationTestHarness.CreateMetadataPath("two-stage");
-        using var wrapper = StartWrapperProcessGroup(
-            "--fake-block",
-            "--fake-descendant",
-            "--fake-hold-after-shutdown",
-            "--fake-metadata",
-            resultPath);
+        using var wrapper =
+            IntegrationTestHarness.StartTargetWrapperProcessGroup(
+                "--fake-block",
+                "--fake-descendant",
+                "--fake-hold-after-shutdown",
+                "--fake-metadata",
+                resultPath);
 
         try
         {
@@ -138,7 +136,7 @@ public sealed partial class DualModeProtocolIntegrationTests
             Debug.Assert(connected.ChildPid != null);
             var childPid = connected.ChildPid.Value;
 
-            GenerateConsoleCtrlEvent(CtrlBreakEvent, (uint)wrapper.Id);
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
             _ = await IntegrationTestHarness.WaitForMetadataAsync(
                 resultPath,
                 value => value is { ShutdownRequested: true, State: "shutdown-held" });
@@ -147,7 +145,7 @@ public sealed partial class DualModeProtocolIntegrationTests
             AssertProcessAlive(targetPid);
             AssertProcessAlive(childPid);
 
-            GenerateConsoleCtrlEvent(CtrlBreakEvent, (uint)wrapper.Id);
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
             await wrapper.WaitForExitAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(ExitCode.Cancelled, wrapper.ExitCode);
@@ -209,65 +207,6 @@ public sealed partial class DualModeProtocolIntegrationTests
         }
     }
 
-    private static Process StartWrapperProcessGroup(params string[] targetArguments)
-    {
-        var wrapperPath =
-            IntegrationTestHarness.GetTestExecutable(
-                "UE3DualModeConsoleWrapper.exe");
-        var commandLine = NativeProcessCommandLine.Build(
-            wrapperPath,
-            [
-                "--executable",
-                IntegrationTestHarness.GetTestExecutable("FakeUDK.exe"),
-                "--",
-                .. targetArguments
-            ]);
-        var commandLineBuffer = (commandLine + '\0').ToCharArray();
-        var startupInfo = new StartupInfo
-        {
-            Size = checked((uint)Marshal.SizeOf<StartupInfo>())
-        };
-
-        unsafe
-        {
-            fixed (char* commandLinePointer = commandLineBuffer)
-            {
-                if (!CreateProcess(
-                        wrapperPath,
-                        commandLinePointer,
-                        nint.Zero,
-                        nint.Zero,
-                        inheritHandles: false,
-                        CreateNewProcessGroup,
-                        nint.Zero,
-                        AppContext.BaseDirectory,
-                        ref startupInfo,
-                        out var processInformation))
-                {
-                    throw new Win32Exception(
-                        Marshal.GetLastPInvokeError(),
-                        "Failed to start wrapper process group.");
-                }
-
-                using var threadHandle = new SafeWaitHandle(
-                    processInformation.Thread,
-                    ownsHandle: true);
-                var processHandle = new SafeWaitHandle(
-                    processInformation.Process,
-                    ownsHandle: true);
-                try
-                {
-                    return Process.GetProcessById(
-                        checked((int)processInformation.ProcessId));
-                }
-                finally
-                {
-                    processHandle.Dispose();
-                }
-            }
-        }
-    }
-
     private static void AssertProcessGone(int processId)
     {
         Process? process = null;
@@ -290,63 +229,4 @@ public sealed partial class DualModeProtocolIntegrationTests
         using var process = Process.GetProcessById(processId);
         Assert.False(process.HasExited, $"Process {processId} exited unexpectedly.");
     }
-
-    private const uint CreateNewProcessGroup = 0x00000200;
-    private const uint CtrlBreakEvent = 1;
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct StartupInfo
-    {
-        public uint Size;
-        public nint Reserved;
-        public nint Desktop;
-        public nint Title;
-        public uint X;
-        public uint Y;
-        public uint XSize;
-        public uint YSize;
-        public uint XCountChars;
-        public uint YCountChars;
-        public uint FillAttribute;
-        public uint Flags;
-        public ushort ShowWindow;
-        public ushort Reserved2Size;
-        public nint Reserved2;
-        public nint StandardInput;
-        public nint StandardOutput;
-        public nint StandardError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        public nint Process;
-        public nint Thread;
-        public uint ProcessId;
-        public uint ThreadId;
-    }
-
-    [LibraryImport(
-        "kernel32.dll",
-        EntryPoint = "CreateProcessW",
-        StringMarshalling = StringMarshalling.Utf16,
-        SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static unsafe partial bool CreateProcess(
-        string applicationName,
-        char* commandLine,
-        nint processAttributes,
-        nint threadAttributes,
-        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
-        uint creationFlags,
-        nint environment,
-        string currentDirectory,
-        ref StartupInfo startupInfo,
-        out ProcessInformation processInformation);
-
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool GenerateConsoleCtrlEvent(
-        uint ctrlEvent,
-        uint processGroupId);
 }

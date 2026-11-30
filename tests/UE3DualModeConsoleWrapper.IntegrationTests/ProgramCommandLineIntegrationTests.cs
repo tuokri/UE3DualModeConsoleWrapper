@@ -194,6 +194,114 @@ public sealed class ProgramCommandLineIntegrationTests
         Assert.DoesNotContain("`~[~`", result.Output, StringComparison.Ordinal);
     }
 
+    [Theory(Timeout = 30_000)]
+    [InlineData(0)]
+    [InlineData(7)]
+    public async Task PropagatesTargetExitCodes(int exitCode)
+    {
+        _ = TestContext.Current.CancellationToken;
+        var result = await IntegrationTestHarness.RunTargetWrapperAsync(
+            "--fake-delay-ms",
+            "200",
+            "--fake-exit-code",
+            exitCode.ToString(),
+            "make");
+
+        Assert.Equal(exitCode, result.ExitCode);
+        Assert.Contains(
+            "Log: Executing Class UnrealEd.MakeCommandlet",
+            result.Output,
+            StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task MapsRuntimeFailuresToExitCode1()
+    {
+        _ = TestContext.Current.CancellationToken;
+        var missingExecutable = Path.Combine(
+            Path.GetTempPath(),
+            Guid.NewGuid() + "-missing-FakeUDK.exe");
+        var result = await IntegrationTestHarness.RunWrapperAsync(
+            ["--executable", missingExecutable, "--"]);
+
+        Assert.Equal(ExitCode.RuntimeError, result.ExitCode);
+        Assert.Contains(
+            "Failed to start the target process.",
+            result.StandardError,
+            StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task MapsProtocolFailuresToExitCode1()
+    {
+        _ = TestContext.Current.CancellationToken;
+        var metadataPath =
+            IntegrationTestHarness.CreateMetadataPath("cli-protocol-exit");
+        var result = await IntegrationTestHarness.RunTargetWrapperAsync(
+            "--fake-no-connect",
+            "--fake-metadata",
+            metadataPath);
+        _ = await IntegrationTestHarness.WaitForMetadataAsync(
+            metadataPath,
+            static value => value.State == "exited-before-pipe");
+
+        Assert.Equal(ExitCode.RuntimeError, result.ExitCode);
+        Assert.Contains(
+            "target exited without connecting",
+            result.StandardError,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact(Timeout = 30_000)]
+    public async Task MapsCancellationToExitCode130()
+    {
+        _ = TestContext.Current.CancellationToken;
+        var metadataPath =
+            IntegrationTestHarness.CreateMetadataPath("cli-cancel-exit");
+        using var wrapper =
+            IntegrationTestHarness.StartTargetWrapperProcessGroup(
+                "--fake-block",
+                "--fake-hold-after-shutdown",
+                "--fake-metadata",
+                metadataPath);
+
+        try
+        {
+            _ = await IntegrationTestHarness.WaitForMetadataAsync(
+                metadataPath,
+                static value => value is
+                {
+                    EventsOpened: true,
+                    PipeConnected: true,
+                    State: "blocking-after-connect"
+                });
+
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
+            _ = await IntegrationTestHarness.WaitForMetadataAsync(
+                metadataPath,
+                static value => value is
+                {
+                    ShutdownRequested: true,
+                    State: "shutdown-held"
+                });
+
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
+            await wrapper.WaitForExitAsync(
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(ExitCode.Cancelled, wrapper.ExitCode);
+        }
+        finally
+        {
+            if (!wrapper.HasExited)
+            {
+                wrapper.Kill();
+                await wrapper.WaitForExitAsync(
+                    TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
     private static async Task AssertParseFailureAsync(
         IReadOnlyList<string> arguments,
         string expectedDiagnostic)

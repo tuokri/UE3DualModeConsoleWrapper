@@ -39,12 +39,4 @@ public sealed class ProgramCommandLineTests
                 optionRequested,
                 environmentValue));
     }
-
-    [Fact]
-    [Trait("Status", "TODO")]
-    public void MapsParseRuntimeAndCancellationExitCodes()
-    {
-        // TODO: Cover exit codes 2, 1, target codes, and 130.
-        Assert.Fail("TODO: Verify documented exit-code mapping.");
-    }
 }
