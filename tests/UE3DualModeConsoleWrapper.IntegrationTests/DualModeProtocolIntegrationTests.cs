@@ -164,6 +164,50 @@ public sealed class DualModeProtocolIntegrationTests
     }
 
     [Fact(Timeout = 30_000)]
+    public async Task SupportsForcedCancellationWhileConnecting()
+    {
+        _ = TestContext.Current.CancellationToken;
+        var resultPath =
+            IntegrationTestHarness.CreateMetadataPath(
+                "forced-cancel-connecting");
+        using var wrapper =
+            IntegrationTestHarness.StartTargetWrapperProcessGroup(
+                "--fake-connect-delay-ms",
+                "10000",
+                "--fake-metadata",
+                resultPath);
+
+        try
+        {
+            var metadata =
+                await IntegrationTestHarness.WaitForMetadataAsync(
+                    resultPath,
+                    static value =>
+                        value.State == "delaying-connection");
+            Assert.Equal(
+                "delaying-connection",
+                metadata.State);
+
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
+            IntegrationTestHarness.SendCtrlBreakEvent(wrapper);
+            await wrapper.WaitForExitAsync(
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(ExitCode.Cancelled, wrapper.ExitCode);
+            AssertProcessGone(metadata.Pid);
+        }
+        finally
+        {
+            if (!wrapper.HasExited)
+            {
+                wrapper.Kill();
+                await wrapper.WaitForExitAsync(
+                    TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
+    [Fact(Timeout = 30_000)]
     public async Task TerminatesStartedDescendants()
     {
         _ = TestContext.Current.CancellationToken;
