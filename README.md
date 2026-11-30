@@ -1,5 +1,8 @@
 ﻿# UE3 Dual Mode Console Wrapper
 
+[![CI](https://github.com/tuokri/UE3DualModeConsoleWrapper/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/tuokri/UE3DualModeConsoleWrapper/actions/workflows/ci.yml)
+[![Coverage](https://tuokri.github.io/UE3DualModeConsoleWrapper/badge_linecoverage.svg)](https://tuokri.github.io/UE3DualModeConsoleWrapper/)
+
 ## Development
 
 ### Build and test
@@ -24,6 +27,9 @@ Analyze PowerShell files:
 ```powershell
 pwsh -File scripts/Analyze-PowerShell.ps1
 ```
+
+See [`docs/testing.md`](docs/testing.md) for CI, coverage, and test isolation
+details.
 
 ## License
 

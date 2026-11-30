@@ -51,6 +51,11 @@ snapshot. These structured artifacts use GitHub's repository-default retention
 period. Raw command output remains in the GitHub Actions job log, which GitHub
 retains with the run.
 
+Successful `master` and manual runs deploy the coverage report with GitHub
+Actions Pages. Pull-request runs upload coverage artifacts but do not deploy
+Pages. Deployment uses the Pages artifact and OpenID Connect identity; the
+repository does not publish coverage through a generated `gh-pages` branch.
+
 ## Current class mapping
 
 | Test class                                   | Category      | Area          |

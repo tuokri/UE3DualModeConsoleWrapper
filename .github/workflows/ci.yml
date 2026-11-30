@@ -87,6 +87,14 @@ jobs:
           -BaselinePath artifacts/processes/fakeudk-before.json
           -ResultPath artifacts/processes/fakeudk-after.json
 
+      - name: Upload coverage
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-release-coverage-${{ github.run_number }}
+          path: artifacts/coverage
+          if-no-files-found: warn
+
       - name: Write job summary
         if: ${{ always() }}
         shell: pwsh
@@ -101,3 +109,39 @@ jobs:
             artifacts/test-results
             artifacts/processes
           if-no-files-found: warn
+
+  coverage-pages:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      github.event_name != 'pull_request' &&
+      success()
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-release-coverage-${{ github.run_number }}
+          path: coverage-site
+
+      - name: Configure Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: coverage-site/report
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
