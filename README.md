@@ -5,8 +5,8 @@
 
 ---
 
-UE3 Dual Mode Console wrapper implements the launcher side of UE3’s dual-mode console
-protocol. Allows running commandlets, tools, etc. via game/editor executables
+UE3 Dual Mode Console Wrapper implements the launcher side of UE3’s dual-mode console
+protocol. It allows you to run commandlets, tools, etc. via game/editor executables
 while waiting for the result synchronously. E.g., by default when one runs `game.exe make`
 to compile scripts, control is returned to the caller instantly, and a background process
 that opens a new console window is started. This makes using automation scripts and CI
@@ -14,13 +14,14 @@ more difficult.
 
 The `UE3DualModeConsoleWrapper` program mirrors the functionality of the `UDK.com`
 wrapper tool shipped with UDK, with some additional fixes. The project motivation
-is to maintain a reusable and easily available tool that should work with most
-UDK/UE3 era games/editors, built with modern C#.
+is to maintain a reusable and easily available tool, built with modern C#,
+that should work with most UDK/UE3 era games/editors.
 
 ## Quickstart
 
 1. Download the latest `win-x64` ZIP from the
    [Releases page](https://github.com/tuokri/UE3DualModeConsoleWrapper/releases).
+   The `win-x64-symbols` ZIP is not needed for normal use.
 2. Extract it to a directory such as `C:\Tools\UE3DualModeConsoleWrapper` or
    simply place it in the same directory as the editor executable for your game.
 3. Run the wrapper with your UE3 executable and put all target arguments after `--`:
@@ -31,7 +32,7 @@ UDK/UE3 era games/editors, built with modern C#.
   -- make -full
 ```
 
-Use --working-directory when the game or editor needs a different working
+Use `--working-directory` when the game or editor needs a different working
 directory:
 
 ```pwsh
@@ -45,7 +46,7 @@ The wrapper waits for the target to finish and returns its exit code.
 
 ## Examples
 
-### Run VNEditor.exe UnrealScript compiler via the wrapper.
+### Run VNEditor.exe UnrealScript compiler via the wrapper
 
 Compile Rising Storm 2: Vietnam SDK mod scripts. This example
 assumes `UE3DualModeConsoleWrapper.exe` and `VNEditor.exe`
@@ -55,10 +56,10 @@ are in the same directory.
 UE3DualModeConsoleWrapper.exe --executable VNEditor.exe -- make -useunpublished
 ```
 
-### Run VNEditor.exe BrewContent commandlet.
+### Run VNEditor.exe BrewContent commandlet
 
 Run Rising Storm 2: Vietnam SDK `BrewContent` commandlet, with
-full path to the editor executable, brewing an example mod package.
+the full path to the editor executable, brewing an example mod package.
 
 ```pwsh
 UE3DualModeConsoleWrapper.exe `
@@ -66,7 +67,7 @@ UE3DualModeConsoleWrapper.exe `
   -- BrewContent AircraftMod.u
 ```
 
-### Run a custom VNEditor.exe commandlet.
+### Run a custom VNEditor.exe commandlet
 
 ```pwsh
 UE3DualModeConsoleWrapper.exe `
@@ -74,10 +75,10 @@ UE3DualModeConsoleWrapper.exe `
   -- Run MyMod.MyModExampleCommandlet -useunpublished -unattended -FORCELOGFLUSH
 ```
 
-### Run UDK.exe help commandlet.
+### Run UDK.exe help commandlet
 
-Run `UE3DualModeConsoleWrapper`, choose `UDK.exe` as the target
-executable and run `HelpCommandlet`.
+Run `UE3DualModeConsoleWrapper`, use `UDK.exe` as the target
+executable and run the `Help` commandlet.
 
 ```pwsh
 UE3DualModeConsoleWrapper.exe --executable UDK.exe -- Help
