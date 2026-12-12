@@ -91,13 +91,13 @@ $publishPath = Join-Path -Path $repositoryRoot `
     -ChildPath "$ArtifactsDirectory/publish/win-x64"
 $packagePath = Join-Path -Path $repositoryRoot `
     -ChildPath "$ArtifactsDirectory/package"
-$runtimePath = Join-Path -Path $packagePath -ChildPath 'runtime'
+$binaryPath = Join-Path -Path $packagePath -ChildPath 'binary'
 $symbolsPath = Join-Path -Path $packagePath -ChildPath 'symbols'
 
 Remove-Item -LiteralPath $publishPath -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $packagePath -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $publishPath | Out-Null
-New-Item -ItemType Directory -Force -Path $runtimePath | Out-Null
+New-Item -ItemType Directory -Force -Path $binaryPath | Out-Null
 New-Item -ItemType Directory -Force -Path $symbolsPath | Out-Null
 
 & dotnet publish $projectPath `
@@ -126,29 +126,29 @@ foreach ($publishedFile in @($publishedExecutable, $publishedSymbol))
     }
 }
 
-Copy-Item -LiteralPath $publishedExecutable -Destination $runtimePath
+Copy-Item -LiteralPath $publishedExecutable -Destination $binaryPath
 Copy-Item -LiteralPath $publishedSymbol -Destination $symbolsPath
 Copy-Item -LiteralPath (Join-Path -Path $repositoryRoot -ChildPath 'README.md') `
-    -Destination $runtimePath
+    -Destination $binaryPath
 Copy-Item -LiteralPath (Join-Path -Path $repositoryRoot -ChildPath 'LICENSE') `
-    -Destination $runtimePath
+    -Destination $binaryPath
 
 $thirdPartyNotices = Join-Path -Path $repositoryRoot `
     -ChildPath 'THIRD_PARTY_NOTICES'
 if (Test-Path -LiteralPath $thirdPartyNotices -PathType Leaf)
 {
-    Copy-Item -LiteralPath $thirdPartyNotices -Destination $runtimePath
+    Copy-Item -LiteralPath $thirdPartyNotices -Destination $binaryPath
 }
 
-$runtimeExecutablePath = Join-Path -Path $runtimePath `
+$binaryExecutablePath = Join-Path -Path $binaryPath `
     -ChildPath $executableName
-& $runtimeExecutablePath --help
+& $binaryExecutablePath --help
 if ($LASTEXITCODE -ne 0)
 {
     throw "Published --help failed with exit code $LASTEXITCODE."
 }
 
-$versionOutput = & $runtimeExecutablePath --version
+$versionOutput = & $binaryExecutablePath --version
 if ($LASTEXITCODE -ne 0)
 {
     throw "Published --version failed with exit code $LASTEXITCODE."
@@ -189,7 +189,7 @@ if ($buildProperties.InformationalVersion -ne $version)
 }
 
 $archiveBaseName = "UE3DualModeConsoleWrapper-$version-win-x64"
-$runtimeArchive = Join-Path -Path $packagePath `
+$binaryArchive = Join-Path -Path $packagePath `
     -ChildPath "$archiveBaseName.zip"
 $symbolsArchive = Join-Path -Path $packagePath `
     -ChildPath "$archiveBaseName-symbols.zip"
@@ -207,20 +207,20 @@ if ($zipTimestamp.Year -lt 1980)
 }
 
 New-DeterministicZip `
-    -SourcePath $runtimePath `
-    -DestinationPath $runtimeArchive `
+    -SourcePath $binaryPath `
+    -DestinationPath $binaryArchive `
     -LastWriteTime $zipTimestamp
 New-DeterministicZip `
     -SourcePath $symbolsPath `
     -DestinationPath $symbolsArchive `
     -LastWriteTime $zipTimestamp
 
-$runtimeExecutable = Join-Path -Path $runtimePath -ChildPath $executableName
+$binaryExecutable = Join-Path -Path $binaryPath -ChildPath $executableName
 $symbolsFile = Join-Path -Path $symbolsPath -ChildPath $symbolName
 $checksumFiles = @(
-    $runtimeExecutable,
+    $binaryExecutable,
     $symbolsFile,
-    $runtimeArchive,
+    $binaryArchive,
     $symbolsArchive
 )
 $checksums = @(
@@ -328,17 +328,17 @@ $metadata = [ordered]@{
         ImageOS      = $env:ImageOS
     }
     Artifacts            = [ordered]@{
-        Runtime   = [IO.Path]::GetFileName($runtimeArchive)
+        Binary    = [IO.Path]::GetFileName($binaryArchive)
         Symbols   = [IO.Path]::GetFileName($symbolsArchive)
         Checksums = [IO.Path]::GetFileName($checksumPath)
     }
     Files                = $checksums
     Symbols              = @(
         [ordered]@{
-            Binary       = [IO.Path]::GetRelativePath($packagePath, $runtimeExecutable).Replace('\', '/')
+            Binary       = [IO.Path]::GetRelativePath($packagePath, $binaryExecutable).Replace('\', '/')
             Pdb          = [IO.Path]::GetRelativePath($packagePath, $symbolsFile).Replace('\', '/')
             BinarySha256 = ($checksums | Where-Object {
-                    $_.Path -eq [IO.Path]::GetRelativePath($packagePath, $runtimeExecutable).Replace('\', '/')
+                    $_.Path -eq [IO.Path]::GetRelativePath($packagePath, $binaryExecutable).Replace('\', '/')
                 }).Sha256
             PdbSha256    = ($checksums | Where-Object {
                     $_.Path -eq [IO.Path]::GetRelativePath($packagePath, $symbolsFile).Replace('\', '/')
@@ -351,7 +351,7 @@ $metadata |
     ConvertTo-Json -Depth 8 |
     Set-Content -LiteralPath $metadataPath
 
-Write-Output "Created $runtimeArchive"
+Write-Output "Created $binaryArchive"
 Write-Output "Created $symbolsArchive"
 Write-Output "Created $metadataPath"
 Write-Output "Created $checksumPath"

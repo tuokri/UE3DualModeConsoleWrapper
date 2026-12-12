@@ -47,12 +47,12 @@ if ($metadata.Version -ne $expectedVersion)
     throw "Tag version '$expectedVersion' does not match build version '$($metadata.Version)'."
 }
 
-$runtimeArchive = @(
+$binaryArchive = @(
     Get-ChildItem -LiteralPath $AssetsPath -Filter '*-win-x64.zip'
 )
-if ($runtimeArchive.Count -ne 1)
+if ($binaryArchive.Count -ne 1)
 {
-    throw "Expected one runtime ZIP in $AssetsPath; found $($runtimeArchive.Count)."
+    throw "Expected one binary ZIP in $AssetsPath; found $($binaryArchive.Count)."
 }
 
 $symbolsArchive = @(
@@ -65,20 +65,20 @@ if ($symbolsArchive.Count -ne 1)
 
 $verificationPath = Join-Path -Path $AssetsPath -ChildPath 'verification'
 Remove-Item -LiteralPath $verificationPath -Recurse -Force -ErrorAction SilentlyContinue
-$runtimePath = Join-Path -Path $verificationPath -ChildPath 'runtime'
+$binaryPath = Join-Path -Path $verificationPath -ChildPath 'binary'
 $symbolsPath = Join-Path -Path $verificationPath -ChildPath 'symbols'
-New-Item -ItemType Directory -Force -Path $runtimePath | Out-Null
+New-Item -ItemType Directory -Force -Path $binaryPath | Out-Null
 New-Item -ItemType Directory -Force -Path $symbolsPath | Out-Null
-Expand-Archive -LiteralPath $runtimeArchive[0].FullName `
-    -DestinationPath $runtimePath
+Expand-Archive -LiteralPath $binaryArchive[0].FullName `
+    -DestinationPath $binaryPath
 Expand-Archive -LiteralPath $symbolsArchive[0].FullName `
     -DestinationPath $symbolsPath
 
-$runtimeExecutable = Join-Path -Path $runtimePath `
+$binaryExecutable = Join-Path -Path $binaryPath `
     -ChildPath 'UE3DualModeConsoleWrapper.exe'
 $symbolsFile = Join-Path -Path $symbolsPath `
     -ChildPath 'UE3DualModeConsoleWrapper.pdb'
-foreach ($file in @($runtimeExecutable, $symbolsFile))
+foreach ($file in @($binaryExecutable, $symbolsFile))
 {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf))
     {
@@ -86,10 +86,10 @@ foreach ($file in @($runtimeExecutable, $symbolsFile))
     }
 }
 
-if (Test-Path -LiteralPath (Join-Path -Path $runtimePath `
+if (Test-Path -LiteralPath (Join-Path -Path $binaryPath `
             -ChildPath 'UE3DualModeConsoleWrapper.pdb') -PathType Leaf)
 {
-    throw 'The runtime archive must not contain a PDB.'
+    throw 'The binary archive must not contain a PDB.'
 }
 
 $checksumLookup = @{}
@@ -104,7 +104,7 @@ foreach ($line in Get-Content -LiteralPath $checksumPath)
 }
 
 $archiveFiles = [ordered]@{
-    $runtimeArchive[0].Name = $runtimeArchive[0].FullName
+    $binaryArchive[0].Name  = $binaryArchive[0].FullName
     $symbolsArchive[0].Name = $symbolsArchive[0].FullName
 }
 foreach ($relativePath in $archiveFiles.Keys)
@@ -126,7 +126,7 @@ foreach ($relativePath in $archiveFiles.Keys)
 
 $symbolPair = $metadata.Symbols[0]
 $binaryHash = (
-    Get-FileHash -LiteralPath $runtimeExecutable -Algorithm SHA256
+    Get-FileHash -LiteralPath $binaryExecutable -Algorithm SHA256
 ).Hash.ToLowerInvariant()
 if ($binaryHash -ne $symbolPair.BinarySha256)
 {
@@ -141,13 +141,13 @@ if ($pdbHash -ne $symbolPair.PdbSha256)
     throw 'The extracted PDB does not match build metadata.'
 }
 
-& $runtimeExecutable --help | Out-Null
+& $binaryExecutable --help | Out-Null
 if ($LASTEXITCODE -ne 0)
 {
     throw "Published --help smoke test failed with exit code $LASTEXITCODE."
 }
 
-$publishedVersion = & $runtimeExecutable --version
+$publishedVersion = & $binaryExecutable --version
 if ($LASTEXITCODE -ne 0)
 {
     throw "Published --version smoke test failed with exit code $LASTEXITCODE."

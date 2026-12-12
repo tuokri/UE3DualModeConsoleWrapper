@@ -17,10 +17,10 @@ executable version.
 Pushing a matching `v*` tag triggers `.github/workflows/release.yml`.
 
 The workflow first reuses the complete CI workflow. It then downloads the
-validated `win-x64` runtime and symbols artifacts and verifies:
+validated `win-x64` binary and symbols artifacts and verifies:
 
-- one runtime ZIP and one symbols ZIP;
-- the runtime ZIP contains no PDB;
+- one binary ZIP and one symbols ZIP;
+- the binary ZIP contains no PDB;
 - the symbols ZIP contains the matching PDB;
 - every recorded SHA-256 checksum;
 - `--help` and `--version` from the extracted package;
@@ -33,7 +33,7 @@ overwrites an existing release.
 
 A release publishes:
 
-- the self-contained `win-x64` runtime ZIP;
+- the self-contained `win-x64` binary ZIP;
 - the matching symbols ZIP;
 - `SHA256SUMS.txt`;
 - `build-metadata.json`;
@@ -55,6 +55,6 @@ pwsh -File scripts/ci/Test-ReleaseAssets.ps1 `
   -AssetsPath artifacts/package
 ```
 
-The package script creates deterministic runtime and symbols ZIPs and records
+The package script creates deterministic binary and symbols ZIPs and records
 the binary/PDB association and checksums in `build-metadata.json` and
 `SHA256SUMS.txt`.
