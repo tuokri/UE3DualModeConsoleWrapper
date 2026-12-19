@@ -31,15 +31,6 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Set up PSScriptAnalyzer
-        shell: pwsh
-        run: >-
-          Install-Module PSScriptAnalyzer
-          -RequiredVersion 1.25.0
-          -Scope CurrentUser
-          -Force
-          -Repository PSGallery
-
       - name: Restore
         run: dotnet restore UE3DualModeConsoleWrapper.slnx --locked-mode
 
@@ -48,6 +39,15 @@ jobs:
           dotnet format UE3DualModeConsoleWrapper.slnx
           --no-restore
           --verify-no-changes
+
+      - name: Set up PSScriptAnalyzer
+        shell: pwsh
+        run: >-
+          Install-Module PSScriptAnalyzer
+          -RequiredVersion 1.25.0
+          -Scope CurrentUser
+          -Force
+          -Repository PSGallery
 
       - name: Analyze PowerShell
         shell: pwsh
@@ -61,12 +61,21 @@ jobs:
           --configuration Release
           --no-restore
           -warnaserror
+          '-warnNotAsError:NU1901,NU1902,NU1903,NU1904'
 
       - name: Audit packages
-        run: >-
-          dotnet list UE3DualModeConsoleWrapper.slnx package
-          --vulnerable
-          --include-transitive
+        shell: pwsh
+        run: |
+          $report = dotnet list UE3DualModeConsoleWrapper.slnx package --vulnerable --include-transitive --no-restore
+          $exitCode = $LASTEXITCODE
+          $report | Write-Output
+          if ($exitCode -ne 0)
+          {
+            exit $exitCode
+          }
+
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          Set-Content -LiteralPath artifacts/package-audit.txt -Value $report -Encoding utf8
 
       - name: Capture process baseline
         shell: pwsh
@@ -76,8 +85,17 @@ jobs:
           -CaptureBaseline
 
       - name: Test with coverage
+        id: coverage
         shell: pwsh
-        run: ./scripts/Generate-Coverage.ps1 -SkipBuild
+        run: |
+          ./scripts/Generate-Coverage.ps1 -SkipBuild
+          foreach ($path in @('artifacts/coverage/report/index.html', 'artifacts/coverage/report/Cobertura.xml'))
+          {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf))
+            {
+              throw "Required coverage output missing: $path."
+            }
+          }
 
       - name: Verify no orphan FakeUDK
         if: ${{ always() && hashFiles('artifacts/processes/fakeudk-before.json') != '' }}
@@ -88,19 +106,29 @@ jobs:
           -ResultPath artifacts/processes/fakeudk-after.json
 
       - name: Upload coverage artifacts
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-coverage-${{ github.run_number }}
           path: artifacts/coverage
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Publish and smoke test
+        id: package
         shell: pwsh
-        run: ./scripts/ci/New-WindowsPackage.ps1 -Configuration Release
+        run: |
+          ./scripts/ci/New-WindowsPackage.ps1 -Configuration Release
+          foreach ($pattern in @('*-win-x64.zip', '*-symbols.zip', 'SHA256SUMS.txt', 'build-metadata.json'))
+          {
+            $count = @(Get-ChildItem -LiteralPath 'artifacts/package' -File -Filter $pattern).Count
+            if ($count -ne 1)
+            {
+              throw "Expected exactly one package output matching '$pattern'; found $count."
+            }
+          }
 
       - name: Upload binary package
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-package-${{ github.run_number }}
@@ -108,15 +136,15 @@ jobs:
             artifacts/package/*-win-x64.zip
             artifacts/package/SHA256SUMS.txt
             artifacts/package/build-metadata.json
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Upload symbols
-        if: ${{ always() }}
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-symbols-${{ github.run_number }}
           path: artifacts/package/*-symbols.zip
-          if-no-files-found: warn
+          if-no-files-found: error
 
       - name: Write job summary
         if: ${{ always() }}
@@ -124,14 +152,15 @@ jobs:
         run: ./scripts/ci/Write-GitHubSummary.ps1
 
       - name: Upload test reports and process snapshots
-        if: ${{ always() }}
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-release-ci-${{ github.run_number }}
           path: |
             artifacts/test-results
             artifacts/processes
-          if-no-files-found: warn
+          if-no-files-found: ignore
 
   coverage-pages:
     if: >-

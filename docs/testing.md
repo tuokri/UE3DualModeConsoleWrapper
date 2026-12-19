@@ -35,21 +35,36 @@ pre-existing process on the runner is not reported as an orphan.
 NuGet restore, PSScriptAnalyzer 1.25.0, Release warnings-as-errors build, and the
 full Release test suite.
 
-The package vulnerability command is informational for advisories:
+After changing a central package version, regenerate the lock files for the
+whole solution, including projects that consume the package transitively:
+
+```powershell
+dotnet restore UE3DualModeConsoleWrapper.slnx --force-evaluate
+dotnet restore UE3DualModeConsoleWrapper.slnx --locked-mode
+```
+
+Include all changed `packages.lock.json` files in the update. Use the same
+procedure when a Dependabot update leaves a project lock file out of date.
+
+The package vulnerability command reuses the locked restore and reports
+advisories in the job log and under **Package audit** in the CI summary:
 
 ```powershell
 dotnet list UE3DualModeConsoleWrapper.slnx package `
   --vulnerable `
-  --include-transitive
+  --include-transitive `
+  --no-restore
 ```
 
-The command still fails on an operational tool/network error, but the mere
-presence of a reported package advisory does not make the workflow fail.
+An operational tool or network error from the command still fails CI. Reported
+advisories remain informational, including advisory warnings replayed by the
+Release build.
 
 CI generates TRX test reports, merged Cobertura/HTML coverage, and a process-leak
-snapshot. These structured artifacts use GitHub's repository-default retention
-period. Raw command output remains in the GitHub Actions job log, which GitHub
-retains with the run.
+snapshot. Coverage is required when its producer succeeds. Test reports and
+process snapshots are uploaded when available, including after test failures.
+These artifacts use GitHub's repository-default retention period. Raw command
+output remains in the GitHub Actions job log, which GitHub retains with the run.
 
 Successful `master` and manual runs deploy the coverage report with GitHub
 Actions Pages. Pull-request runs upload coverage artifacts but do not deploy
@@ -57,8 +72,8 @@ Pages. Deployment uses the Pages artifact and OpenID Connect identity; the
 repository does not publish coverage through a generated `gh-pages` branch.
 
 The CI run also publishes and smoke-tests a self-contained `win-x64` artifact,
-with portable symbols, checksums, and structured build metadata retained as
-separate evidence.
+with portable symbols, checksums, and structured build metadata. These outputs
+are required when packaging succeeds.
 
 ## Current class mapping
 

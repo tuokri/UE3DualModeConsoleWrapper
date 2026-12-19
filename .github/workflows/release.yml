@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: >-
           ./scripts/ci/Test-ReleaseAssets.ps1
-          -Tag '${{ github.ref_name }}'
+          -Tag $env:GITHUB_REF_NAME
           -AssetsPath artifacts/release
 
       - name: Stage documentation assets
@@ -71,7 +71,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:GITHUB_REF_NAME
           $existing = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0)
           {

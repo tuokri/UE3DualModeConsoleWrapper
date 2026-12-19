@@ -73,8 +73,30 @@ else
     $lines += 'No merged coverage report was produced.'
 }
 
+$lines += '', '### Package audit', ''
+$packageAuditPath = Join-Path -Path $ArtifactsDirectory -ChildPath 'package-audit.txt'
+$packageAuditReport = if (Test-Path -LiteralPath $packageAuditPath -PathType Leaf)
+{
+    Get-Content -LiteralPath $packageAuditPath -Raw -Encoding utf8
+}
+
+if ([string]::IsNullOrWhiteSpace($packageAuditReport))
+{
+    $lines += '- No package audit report was produced; see the build log.'
+}
+else
+{
+    $lines += @(
+        '<details>',
+        '<summary>NuGet vulnerability report (informational)</summary>',
+        '',
+        "<pre>$([System.Net.WebUtility]::HtmlEncode($packageAuditReport))</pre>",
+        '',
+        '</details>'
+    )
+}
+
 $lines += '', '### Diagnostics'
-$lines += '- Package audit output appears in the GitHub Actions job log when the audit step runs.'
 
 if (Test-Path -LiteralPath $processSnapshotPath -PathType Leaf)
 {
